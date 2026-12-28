@@ -17,6 +17,7 @@ DEFAULTS = {
     "embedding_model": "BAAI/bge-small-en-v1.5",
     "host": "127.0.0.1",
     "port": 8181,
+    "allow_remote": False,
     "ollama": {"url": "http://localhost:11434", "model": "llama3.2"},
 }
 
@@ -64,6 +65,8 @@ def _resolve() -> dict:
         cfg["rag_dir"] = os.environ["RAG_DIR"]
     if os.environ.get("PORT"):
         cfg["port"] = int(os.environ["PORT"])
+    if os.environ.get("ALLOW_REMOTE"):
+        cfg["allow_remote"] = os.environ["ALLOW_REMOTE"].lower() in ("1", "true", "yes")
     return cfg
 
 
@@ -84,6 +87,8 @@ EMBEDDING_MODEL = _CFG["embedding_model"]
 
 HOST = _CFG["host"]
 PORT = int(_CFG["port"])
+ALLOW_REMOTE = bool(_CFG["allow_remote"])
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 OLLAMA_URL = _CFG["ollama"]["url"]
 OLLAMA_MODEL = _CFG["ollama"]["model"]
 

@@ -1,15 +1,25 @@
 """FastAPI app: search API, ingestion control, static UI."""
 from __future__ import annotations
 
+import secrets
 import subprocess
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import store
-from .config import BOOKS_DIR, EMBEDDING_MODEL, OLLAMA_MODEL, PROJECT_ROOT, RAG_DIR
+from .config import (
+    ALLOW_REMOTE,
+    BOOKS_DIR,
+    EMBEDDING_MODEL,
+    HOST,
+    LOOPBACK_HOSTS,
+    OLLAMA_MODEL,
+    PROJECT_ROOT,
+    RAG_DIR,
+)
 from .ingest import JOB, compute_diff
 from .llm import ollama_available, reading_plan
 from .search import search
@@ -17,6 +27,35 @@ from .search import search
 STATIC_DIR = Path(__file__).parent / "static"
 
 app = FastAPI(title="book-finder", docs_url="/api/docs", redoc_url=None)
+
+# Per-process token required on state-changing endpoints. It is only handed
+# out inside the served index page, which cross-origin pages cannot read
+# (CORS); the host guard below additionally blocks DNS-rebinding access.
+TOKEN = secrets.token_urlsafe(24)
+
+if not ALLOW_REMOTE and HOST not in LOOPBACK_HOSTS:
+    raise SystemExit(
+        f"refusing to bind non-loopback host {HOST!r}: the API has no user "
+        "authentication. Set allow_remote: true in config.yaml to override."
+    )
+
+
+@app.middleware("http")
+async def host_guard(request: Request, call_next):
+    """Only answer requests addressed to loopback host names. This defeats
+    DNS-rebinding, where a hostile domain resolves to 127.0.0.1 and would
+    otherwise bypass CORS reading restrictions entirely."""
+    if ALLOW_REMOTE:
+        return await call_next(request)
+    host = request.headers.get("host", "").split(":")[0].lower().strip("[]")
+    if host not in LOOPBACK_HOSTS:
+        return JSONResponse({"detail": "forbidden host"}, status_code=403)
+    return await call_next(request)
+
+
+def require_token(x_book_finder_token: str | None = Header(None)) -> None:
+    if not x_book_finder_token or not secrets.compare_digest(x_book_finder_token, TOKEN):
+        raise HTTPException(403, "missing or invalid session token")
 
 
 @app.on_event("startup")
@@ -26,7 +65,9 @@ def startup():
 
 @app.get("/")
 def index():
-    return FileResponse(STATIC_DIR / "index.html")
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    token_meta = f'<meta name="bf-token" content="{TOKEN}">'
+    return HTMLResponse(html.replace("</head>", f"{token_meta}</head>"))
 
 
 DOCS_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8">
@@ -101,7 +142,7 @@ def status():
     }
 
 
-@app.post("/api/ingest")
+@app.post("/api/ingest", dependencies=[Depends(require_token)])
 def start_ingest(full: bool = Query(False)):
     if not BOOKS_DIR.exists():
         raise HTTPException(400, f"books dir not found: {BOOKS_DIR}")
@@ -124,7 +165,7 @@ def api_search(q: str = Query(..., min_length=1), k: int = Query(12, ge=1, le=50
     return out
 
 
-@app.post("/api/books/{book_id}/open")
+@app.post("/api/books/{book_id}/open", dependencies=[Depends(require_token)])
 def open_book(book_id: int):
     with store.connect() as conn:
         row = conn.execute("SELECT rel_path FROM books WHERE id=?", (book_id,)).fetchone()
@@ -137,7 +178,7 @@ def open_book(book_id: int):
     return {"opened": str(path)}
 
 
-@app.post("/api/reveal")
+@app.post("/api/reveal", dependencies=[Depends(require_token)])
 def reveal(path: str = Query(...)):
     full = (BOOKS_DIR / path).resolve()
     if BOOKS_DIR not in full.parents or not full.exists():
@@ -148,7 +189,8 @@ def reveal(path: str = Query(...)):
 
 @app.get("/api/books/problematic")
 def problematic():
-    return {"books": [b for b in store.list_books_summary() if b["status"] != "indexed"]}
+    """Books that did not get indexed: 'skipped' (no text layer) or 'error'."""
+    return {"books": store.list_problematic()}
 
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

@@ -36,6 +36,12 @@ to **Done** as they land; keep this file current with the code.
 
 ## Done
 
+- [x] Security hardening: session token on mutating routes, Host-header
+      allowlist (anti DNS-rebinding), refusal to bind non-loopback without
+      `allow_remote`, delegated event listeners in the UI
+- [x] `/api/books/problematic`: query all non-indexed books (was incorrectly
+      limited to the 50 most recent)
+
 - [x] Chapter-level PDF/EPUB extraction with citations (TOC + heading aware)
 - [x] Config file support (`config.yaml`, env overrides, example template)
 - [x] In-app rendering of `docs/IMPLEMENTATION.md` at `/docs`

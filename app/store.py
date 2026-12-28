@@ -121,13 +121,14 @@ def stats() -> dict:
     return {"books": books, "skipped": skipped, "chunks": chunks, "last_ingested": last}
 
 
-def list_books_summary(limit_per_status=50) -> list[dict]:
+def list_problematic(limit=500) -> list[dict]:
+    """All books that did not get indexed ('skipped'/'error'), newest first."""
     with connect() as conn:
         rows = conn.execute(
-            """SELECT b.rel_path, b.title, b.format, b.status, b.note, COUNT(c.id) n
-               FROM books b LEFT JOIN chunks c ON c.book_id=b.id
-               GROUP BY b.id ORDER BY b.ingested_at DESC LIMIT ?""",
-            (limit_per_status,),
+            """SELECT rel_path, title, format, status, note
+               FROM books WHERE status != 'indexed'
+               ORDER BY ingested_at DESC LIMIT ?""",
+            (limit,),
         ).fetchall()
     return [dict(r) for r in rows]
 

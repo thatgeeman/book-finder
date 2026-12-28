@@ -104,6 +104,8 @@
 
 <script>
 const $ = id => document.getElementById(id);
+const TOKEN = (document.querySelector('meta[name=bf-token]') || {}).content || "";
+const post = (url) => fetch(url, {method: "POST", headers: {"X-Book-Finder-Token": TOKEN}});
 let pollTimer = null;
 
 function esc(s){ return (s||"").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
@@ -186,15 +188,15 @@ function render(data, q){
       <div class="chapter">§ ${esc(r.chapter)} <span class="pages">${pages}${r.mentions>1 ? " · "+r.mentions+" matches" : ""}</span></div>
       <div class="snippet">${hl(r.snippet)}…</div>
       <div class="filepath"><code>${esc(r.rel_path)}</code></div>
-      <button class="open" onclick="openBook(${r.book_id})">open book</button>
-      <button class="open" onclick="copyPath('${r.rel_path.replace(/'/g, "\\'")}')">copy path</button>
-      <button class="open" onclick="revealBook('${r.rel_path.replace(/'/g, "\\'")}')">reveal in Finder</button>
+      <button class="open" data-act="open" data-id="${r.book_id}">open book</button>
+      <button class="open" data-act="copy" data-path="${esc(r.rel_path)}">copy path</button>
+      <button class="open" data-act="reveal" data-path="${esc(r.rel_path)}">reveal in Finder</button>
     </div>`;
   }).join("");
 }
 
 async function openBook(id){
-  const r = await fetch(`/api/books/${id}/open`, {method:"POST"});
+  const r = await post(`/api/books/${id}/open`);
   toast(r.ok ? "Opening in your default reader…" : "Could not open file");
 }
 function fullPath(rel){ const base = (window.BOOKS_DIR || "").replace(/\/$/, ""); return base + "/" + rel; }
@@ -203,9 +205,20 @@ async function copyPath(rel){
   catch(e){ toast("Clipboard blocked — select & copy the path manually"); }
 }
 async function revealBook(rel){
-  const r = await fetch(`/api/reveal?path=${encodeURIComponent(rel)}`, {method:"POST"});
+  const r = await post(`/api/reveal?path=${encodeURIComponent(rel)}`);
   toast(r.ok ? "Revealing in Finder…" : "Could not reveal file");
 }
+
+// Delegated click handling: no inline event attributes, so user-controlled
+// data (titles, paths) never lands in an HTML event handler string.
+$("results").addEventListener("click", e => {
+  const btn = e.target.closest("button[data-act]");
+  if (!btn) return;
+  const {act, id, path} = btn.dataset;
+  if (act === "open") openBook(id);
+  else if (act === "copy") copyPath(path);
+  else if (act === "reveal") revealBook(path);
+});
 
 async function doSearch(){
   const q = $("q").value.trim();
@@ -225,12 +238,12 @@ async function doSearch(){
 $("go").onclick = doSearch;
 $("q").addEventListener("keydown", e => { if (e.key === "Enter") doSearch(); });
 $("resync").onclick = async () => {
-  await fetch("/api/ingest", {method:"POST"});
+  await post("/api/ingest");
   poll();
 };
 $("rebuild").onclick = async () => {
   if (!confirm("Re-index the entire library from scratch? This re-reads every book.")) return;
-  await fetch("/api/ingest?full=1", {method:"POST"});
+  await post("/api/ingest?full=1");
   poll();
 };
 

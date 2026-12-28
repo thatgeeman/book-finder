@@ -16,9 +16,11 @@ rag_dir: null
 embedding_model: "BAAI/bge-small-en-v1.5"
 
 # Web server binding. Keep 127.0.0.1 unless you know what you are doing —
-# there is no authentication.
+# there is no user authentication. Non-loopback hosts are refused unless
+# allow_remote is set.
 host: "127.0.0.1"
 port: 8181
+allow_remote: false
 
 # Optional: if a local Ollama server is reachable, the UI can produce a
 # synthesized reading plan from the retrieved chapters. The app works fully

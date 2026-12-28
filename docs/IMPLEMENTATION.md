@@ -173,8 +173,29 @@ functional without Ollama.
 | `/api/books/problematic` | GET | Books skipped/failed during ingestion |
 
 `open`/`reveal` resolve the path and require it to stay inside `books_dir`,
-preventing path traversal. There is deliberately no authentication — the
-server binds to `127.0.0.1` by default; do not expose it.
+preventing path traversal (including symlinks pointing out of the library).
+
+### Security model
+
+The app is local-first and has no user accounts; it relies on three layers:
+
+1. **Loopback-only by default.** The server refuses to bind a non-loopback
+   host unless `allow_remote: true` is set explicitly in `config.yaml`.
+2. **Host-header allowlist.** Requests whose `Host` is not
+   `127.0.0.1` / `localhost` / `::1` get 403 — this blocks DNS-rebinding
+   attacks, where a hostile domain resolves to `127.0.0.1` and would bypass
+   CORS read restrictions.
+3. **Per-session token on mutations.** A random token is generated at server
+   start, injected only into the served index page, and required as the
+   `X-Book-Finder-Token` header on `POST /api/ingest`, `/api/books/{id}/open`
+   and `/api/reveal`. Cross-origin pages can fire POSTs but cannot read the
+   token (CORS), so drive-by file-opening/re-indexing is prevented.
+
+Additionally: all SQL is parameterized; subprocess calls use argv arrays (no
+shell); the UI renders all book-controlled strings (titles, snippets, paths)
+through HTML-escaping and uses no inline event handlers; NumPy caches are
+loaded with `allow_pickle=False`. Malicious-document risk in the PDF/EPUB
+C parsers remains — keep dependencies updated.
 
 ## Configuration
 
