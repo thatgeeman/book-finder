@@ -143,14 +143,19 @@ after receiving a partial sync from another device.
    exact-title hits rank above incidental matches.
 5. **Diversity:** at most 4 chapters per book, so one long book cannot fill
    every slot. Preparatory material usually lives in a different book.
+6. **Grouping:** alongside the flat result list, chapters are grouped per
+   book (`groups`): book metadata plus its matching chapters, best score
+   first. The UI renders these as collapsible book sections, and the LLM
+   prompt receives the same book-grouped layout.
 
 The API returns book title, authors, format, chapter, page range, score,
 excerpt, and the library-relative path of every result.
 
 ### Reading plans (optional)
 
-When enabled, the top 12 results are formatted as numbered references and
-sent to any OpenAI-compatible chat endpoint (`llm.base_url`, `llm.model`).
+When enabled, up to 6 books are formatted as banner-separated groups with
+their chapters numbered continuously across books, and sent to any
+OpenAI-compatible chat endpoint (`llm.base_url`, `llm.model`).
 The system prompt is an editable text file,
 [prompts/reading_plan.system.txt](../prompts/reading_plan.system.txt), with a
 built-in fallback. Endpoint availability is probed for 30-second-cached

@@ -28,6 +28,9 @@ to **Done** as they land; keep this file current with the code.
 
 ## Done
 
+- [x] Results grouped per book (`groups` in the API), collapsible book
+      sections in the UI (top group open), LLM prompt receives the same
+      book-bucketed layout with continuous chapter numbering
 - [x] Settings UI at `/settings`: edit config (incl. llm endpoint/model/key,
   key masked to last 4), saved to `config.yaml` with comments preserved,
   `llm.*` hot-applied, others flagged as restart-required
@@ -36,6 +39,9 @@ to **Done** as they land; keep this file current with the code.
       call log at `<rag_dir>/logs/reading_plans.jsonl`
 
 ## Later / ideas
+
+- [ ] Downweight boilerplate chapters (table of contents, index, glossary,
+      copyright, contributing) that currently win relevance on short queries
 
 - [ ] Watch mode: periodic rescan + auto-ingest (config: `watch_interval_minutes`)
 - [ ] Streaming reading plans (SSE) instead of request/response

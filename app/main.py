@@ -185,8 +185,8 @@ def ingest_status():
 def api_search(q: str = Query(..., min_length=1), k: int = Query(12, ge=1, le=50),
                llm: bool = Query(False)):
     out = search(q, k=k)
-    if llm and out["results"]:
-        out["reading_plan"] = reading_plan(q, out["results"])
+    if llm and out.get("groups"):
+        out["reading_plan"] = reading_plan(q, out["groups"])
     return out
 
 

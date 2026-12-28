@@ -38,9 +38,23 @@
   #plan { background: var(--panel); border: 1px solid var(--accent2); border-radius: 10px;
           padding: 14px 18px; margin-bottom: 18px; font-size: 14px; white-space: pre-wrap; }
   #plan h2 { font-size: 14px; color: var(--accent2); margin: 2px 0 8px; }
-  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
-          padding: 14px 18px; margin-bottom: 12px; position: relative; }
+  .card { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px;
+          padding: 12px 16px; margin-bottom: 10px; position: relative; }
   .card:hover { border-color: #3a4250; }
+  details.group { background: var(--panel); border: 1px solid var(--border);
+                  border-radius: 12px; margin-bottom: 14px; overflow: hidden; }
+  details.group:hover { border-color: #3a4250; }
+  details.group summary { list-style: none; cursor: pointer; padding: 13px 18px;
+                          display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  details.group summary::-webkit-details-marker { display: none; }
+  details.group summary::before { content: "▸"; color: var(--dim); font-size: 12px; }
+  details[open].group summary::before { content: "▾"; }
+  .gtitle { font-weight: 650; font-size: 15px; }
+  .gmeta { color: var(--dim); font-size: 12px; }
+  .gpath { color: var(--dim); font-size: 11px; margin-left: auto; max-width: 260px;
+           overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gbody { padding: 2px 12px 12px; border-top: 1px solid var(--border); padding-top: 12px; }
+  .gactions { margin: 2px 4px 0; }
   .book { font-weight: 650; font-size: 15px; }
   .book .fmt { font-size: 11px; color: var(--dim); border: 1px solid var(--border);
                border-radius: 4px; padding: 1px 5px; margin-left: 8px; vertical-align: 1px; }
@@ -175,23 +189,37 @@ function render(data, q){
       'The library isn’t indexed — hit <b>resync</b> first.' : 'Try a different query.'}</div>`;
     return;
   }
+  const groups = data.groups && data.groups.length ? data.groups
+    : [{"book_title":"Results","authors":"","format":"","rel_path":".","best_score":data.results[0].score,
+        "chapters":data.results}];  // fallback if an older backend lacks groups
   const terms = q.toLowerCase().split(/[^a-z0-9+#]+/).filter(t => t.length > 2);
   const hl = s => { let out = esc(s);
     for (const t of terms) out = out.replace(new RegExp("("+t.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+")","ig"), "<mark>$1</mark>");
     return out; };
-  el.innerHTML = data.results.map(r => {
-    const pages = r.page_start ? `pp. ${r.page_start}${r.page_end && r.page_end!==r.page_start ? "–"+r.page_end : ""}` : "";
-    const dir = r.rel_path.split("/").slice(0,-1).join("/");
-    return `<div class="card">
-      <div class="side"><div class="score">${r.score.toFixed(3)}</div><div class="folder">${esc(dir)}</div></div>
-      <div class="book">${esc(r.book_title)}<span class="fmt">${r.format}</span></div>
-      ${r.authors ? `<div style="color:var(--dim);font-size:12.5px">${esc(r.authors)}</div>` : ""}
-      <div class="chapter">${esc(r.chapter)} <span class="pages">${pages}${r.mentions>1 ? " · "+r.mentions+" matches" : ""}</span></div>
-      <div class="snippet">${hl(r.snippet)}…</div>
-      <div class="filepath"><code>${esc(r.rel_path)}</code></div>
-      <button class="open" data-act="reveal" data-path="${esc(r.rel_path)}">open file location</button>
-      <button class="open" data-act="copy" data-path="${esc(r.rel_path)}">copy path</button>
-    </div>`;
+  el.innerHTML = groups.map((g, gi) => {
+    const dir = g.rel_path.split("/").slice(0,-1).join("/");
+    const chapters = g.chapters.map(r => {
+      const pages = r.page_start ? `pp. ${r.page_start}${r.page_end && r.page_end!==r.page_start ? "–"+r.page_end : ""}` : "";
+      return `<div class="card">
+        <div class="side"><div class="score">${r.score.toFixed(3)}</div></div>
+        <div class="chapter">${esc(r.chapter)} <span class="pages">${pages}${r.mentions>1 ? " · "+r.mentions+" matches" : ""}</span></div>
+        <div class="snippet">${hl(r.snippet)}…</div>
+      </div>`;
+    }).join("");
+    return `<details class="group" ${gi === 0 ? "open" : ""}>
+      <summary>
+        <span class="gtitle">${esc(g.book_title)}</span><span class="fmt">${g.format}</span>
+        ${g.authors ? `<span class="gmeta">${esc(g.authors)}</span>` : ""}
+        <span class="gmeta">${g.chapters.length} chapter${g.chapters.length>1 ? "s" : ""} · best ${g.best_score.toFixed(3)}</span>
+        <span class="gpath">${esc(dir)}</span>
+      </summary>
+      <div class="gbody">${chapters}
+        <div class="gactions">
+          <button class="open" data-act="reveal" data-path="${esc(g.rel_path)}">open file location</button>
+          <button class="open" data-act="copy" data-path="${esc(g.rel_path)}">copy path</button>
+        </div>
+      </div>
+    </details>`;
   }).join("");
 }
 

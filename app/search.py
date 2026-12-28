@@ -67,8 +67,33 @@ def search(query: str, k: int = 12) -> dict:
         per_book[r["book_id"]] = per_book.get(r["book_id"], 0) + 1
         r["mentions"] = r.get("mentions", 1)
         diverse.append(r)
+    groups: dict[int, dict] = {}
+    for r in diverse[:k]:  # already score-sorted and capped at 4/book
+        g = groups.get(r["book_id"])
+        if g is None:
+            g = groups[r["book_id"]] = {
+                "book_id": r["book_id"],
+                "book_title": r["book_title"],
+                "authors": r["authors"],
+                "format": r["format"],
+                "rel_path": r["rel_path"],
+                "best_score": r["score"],
+                "chapters": [],
+            }
+        g["chapters"].append(
+            {
+                "chapter": r["chapter"],
+                "page_start": r["page_start"],
+                "page_end": r["page_end"],
+                "score": r["score"],
+                "snippet": r["snippet"],
+                "mentions": r["mentions"],
+            }
+        )
+
     return {
         "results": diverse[:k],
+        "groups": list(groups.values()),
         "ms": round((time.time() - t0) * 1000),
         "chunks_searched": int(mat.shape[0]),
     }

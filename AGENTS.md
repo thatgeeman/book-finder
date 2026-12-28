@@ -24,7 +24,9 @@ Local webapp: semantic chapter-level search over a Google-Drive-synced book libr
 - `app/store.py` — SQLite (`books`, `chunks`, `meta`) + `vectors.npz` derived cache.
 - `app/ingest.py` — disk scan (skips hidden dirs; `.rag` is never ingested), diffing,
   background ingest thread, embedding via fastembed (`BAAI/bge-small-en-v1.5`, pinned).
-- `app/search.py` — numpy cosine search, chapter aggregation, title keyword boost.
+- `app/search.py` — numpy cosine search, chapter aggregation, title keyword boost,
+  per-book grouping (flat `results` plus `groups`; both the UI and the LLM plan
+  use the grouped view).
 - `app/llm.py` — optional reading plan through any OpenAI-compatible endpoint;
   system prompt in `prompts/reading_plan.system.txt`, call log at
   `<rag_dir>/logs/reading_plans.jsonl` (never log API keys). Must stay

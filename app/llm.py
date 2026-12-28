@@ -76,21 +76,33 @@ def llm_available() -> dict:
     return _cache
 
 
-def _format_references(results: list[dict]) -> str:
-    refs = []
-    for i, r in enumerate(results[:12], 1):
-        pages = ""
-        if r.get("page_start"):
-            pages = f", pp. {r['page_start']}"
-            if r.get("page_end") and r["page_end"] != r["page_start"]:
-                pages += f"-{r['page_end']}"
-        authors = f" by {r['authors']}" if r.get("authors") else ""
-        refs.append(
-            f"[{i}] Book: \"{r['book_title']}\"{authors}\n"
-            f"    Chapter: \"{r['chapter']}\"{pages}\n"
-            f"    Excerpt: {r['snippet'][:500]}"
-        )
-    return "\n\n".join(refs)
+def _format_references(groups: list[dict]) -> tuple[str, int]:
+    """Excerpts grouped under book banners; chapters keep one continuous
+    numbering [n] across groups so citations stay unambiguous."""
+    parts: list[str] = []
+    n = 0
+    for g in groups[:6]:
+        banner = f"=== Book: \"{g['book_title']}\""
+        if g.get("authors"):
+            banner += f" by {g['authors']}"
+        banner += " ==="
+        chapters = []
+        for c in g["chapters"][:4]:
+            n += 1
+            pages = ""
+            if c.get("page_start"):
+                pages = f", pp. {c['page_start']}"
+                if c.get("page_end") and c["page_end"] != c["page_start"]:
+                    pages += f"-{c['page_end']}"
+            chapters.append(
+                f"[{n}] Chapter: \"{c['chapter']}\"{pages}\n    Excerpt: {c['snippet'][:500]}"
+            )
+        parts.append(banner + "\n" + "\n".join(chapters))
+    return "\n\n".join(parts), n
+
+
+def _count_chapters(groups: list[dict]) -> int:
+    return sum(len(g["chapters"][:4]) for g in groups[:6])
 
 
 def _log(entry: dict) -> None:
@@ -102,9 +114,10 @@ def _log(entry: dict) -> None:
         pass  # logging must never break search
 
 
-def reading_plan(query: str, results: list[dict]) -> str | None:
+def reading_plan(query: str, groups: list[dict]) -> str | None:
     system = load_system_prompt()
-    user = f"Topic: {query}\n\nReferences:\n{_format_references(results)}"
+    refs_text, num_refs = _format_references(groups)
+    user = f"Topic: {query}\n\nReferences, grouped by book:\n\n{refs_text}"
     messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": user},
@@ -114,7 +127,7 @@ def reading_plan(query: str, results: list[dict]) -> str | None:
         "base_url": config.LLM_BASE_URL,
         "model": config.LLM_MODEL,
         "query": query,
-        "num_refs": min(len(results), 12),
+        "num_refs": num_refs,
         "user_message": user,
     }
     t0 = time.time()
