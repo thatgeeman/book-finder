@@ -124,6 +124,10 @@
     <label><input type="checkbox" id="llm"> AI reading plan <span id="llmstate"></span></label>
   </div>
   <div class="meta" id="meta"></div>
+  <div class="meta" id="rerunrow" style="display:none; margin-top:-6px">
+    <a href="#" id="rerun">⌦ rerun search</a>
+    <span style="margin-left:8px">— recomputes if you ingested more books since</span>
+  </div>
   <div class="topicsrow" id="topicsrow"></div>
   <div id="plan" style="display:none"></div>
   <div id="results"></div>
@@ -295,14 +299,17 @@ async function doSearch(){
   $("go").disabled = true;
   $("meta").textContent = "searching…";
   try{
-    const url = `/api/search?q=${encodeURIComponent(q)}&k=12` + ($("llm").checked ? "&llm=1" : "");
+    const url = `/api/search?q=${encodeURIComponent(q)}&k=12` +
+      ($("llm").checked ? "&llm=1" : "") + (window.__refresh ? "&refresh=1" : "");
     const data = await (await fetch(url)).json();
+    window.__refresh = false;
     $("meta").textContent = `${data.chunks_searched.toLocaleString()} chunks searched in ${data.ms} ms` +
       (data.cached ? " (stored result)" : "") +
       (data.results.length ? ` · top ${data.results.length} chapters` : "");
     LASTQ = q; LASTK = 12; LASTTOPICS = data.topics || [];
     renderTopics();
     render(data, q);
+    $("rerunrow").style.display = data.cached ? "block" : "none";
   }catch(e){ $("meta").textContent = "search failed: " + e; }
   finally{ $("go").disabled = false; }
 }
@@ -318,6 +325,11 @@ function togglePlan(){
   t.style.display = hidden ? "block" : "none";
   c.textContent = hidden ? "▾" : "▸";
 }
+$("rerun").onclick = e => {
+  e.preventDefault();
+  window.__refresh = true;
+  doSearch();
+};
 $("diag").onclick = async e => {
   e.preventDefault();
   try {

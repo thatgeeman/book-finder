@@ -262,13 +262,15 @@ def stop_ingest():
 
 @app.get("/api/search")
 def api_search(q: str = Query(..., min_length=1), k: int = Query(12, ge=1, le=50),
-               llm: bool = Query(False)):
+               llm: bool = Query(False), refresh: bool = Query(False)):
     from .config import LLM_MODEL
 
     qn = store.normalize_query(q)
     chunks_now = store.chunk_count()
 
-    cached = store.find_search(qn, k, chunks_now)
+    # refresh=1 bypasses the stored result (and refreshes it); otherwise the
+    # cache is used only when the index size is unchanged since the query ran
+    cached = None if refresh else store.find_search(qn, k, chunks_now)
     if cached is not None:
         out = cached
         out["chunks_searched"] = chunks_now

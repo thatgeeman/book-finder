@@ -213,7 +213,10 @@ Search results and plans are persisted (tables `searches` and `plans`,
 plus the JSONL plan log). A repeated query hits `find_search`: the stored
 result is returned when it was computed against the same chunk count —
 any ingestion activity invalidates it automatically and the response says
-`cached: true|false`. A repeated `llm=1` request likewise reuses the stored
+`cached: true|false`. Cached responses carry a **⌦ rerun** button that
+re-issues the query with `refresh=1`, bypassing the store (and refreshing
+it) — the manual escape hatch after new ingestion. A repeated `llm=1`
+request likewise reuses the stored
 plan when model and index size match (`find_plan`), so re-rendering history
 never calls the model again. `/history` browses both (5 per page with a
 clickable, NLTK-stopword-filtered tag cloud aggregated from all queries).
