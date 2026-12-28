@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>book-finder</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel2: #1e222b; --border: #2a2f3a;
+    --text: #e6e8ee; --dim: #9aa3b2; --accent: #6ea8fe; --accent2: #4cc38a;
+    --warn: #f0b429; --err: #e5534b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 -apple-system, "SF Pro Text", "Segoe UI", sans-serif; }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 24px 20px 80px; }
+  h1 { font-size: 22px; margin: 0; }
+  h1 .b { color: var(--accent); }
+  .sub { color: var(--dim); font-size: 13px; margin-top: 2px; }
+  .bar { display: flex; align-items: center; justify-content: space-between;
+         padding: 14px 0 18px; flex-wrap: wrap; gap: 10px; }
+  .stats { display: flex; gap: 16px; color: var(--dim); font-size: 13px; flex-wrap: wrap; }
+  .stats b { color: var(--text); font-weight: 600; }
+  button { background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+           border-radius: 8px; padding: 8px 14px; font-size: 14px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #0b1220;
+                   font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  .searchrow { display: flex; gap: 10px; margin: 8px 0 4px; }
+  input[type=text] { flex: 1; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 13px 16px; font-size: 16px; color: var(--text); outline: none; }
+  input[type=text]:focus { border-color: var(--accent); }
+  .opts { display: flex; gap: 14px; align-items: center; color: var(--dim);
+          font-size: 13px; margin: 6px 2px 18px; }
+  .opts label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  .meta { color: var(--dim); font-size: 12px; margin: 4px 2px 16px; min-height: 16px; }
+  #plan { background: var(--panel); border: 1px solid var(--accent2); border-radius: 10px;
+          padding: 14px 18px; margin-bottom: 18px; font-size: 14px; white-space: pre-wrap; }
+  #plan h2 { font-size: 14px; color: var(--accent2); margin: 2px 0 8px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+          padding: 14px 18px; margin-bottom: 12px; position: relative; }
+  .card:hover { border-color: #3a4250; }
+  .book { font-weight: 650; font-size: 15px; }
+  .book .fmt { font-size: 11px; color: var(--dim); border: 1px solid var(--border);
+               border-radius: 4px; padding: 1px 5px; margin-left: 8px; vertical-align: 1px; }
+  .chapter { color: var(--accent); font-size: 14px; margin-top: 3px; }
+  .chapter .pages { color: var(--dim); font-size: 12.5px; margin-left: 8px; }
+  .snippet { color: var(--dim); font-size: 13px; margin-top: 8px;
+             display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .snippet mark { background: none; color: var(--text); font-weight: 600; }
+  .side { position: absolute; top: 14px; right: 16px; text-align: right; }
+  .score { font-size: 12px; color: var(--accent2); font-variant-numeric: tabular-nums; }
+  .folder { font-size: 11px; color: var(--dim); margin-top: 3px; max-width: 200px;
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .open { margin-top: 8px; font-size: 12px; padding: 4px 10px; }
+  .filepath { margin-top: 8px; font-size: 11.5px; color: var(--dim); word-break: break-all; }
+  .filepath code { font-family: ui-monospace, "SF Mono", Menlo, monospace; opacity: .85; }
+  #progress { display: none; background: var(--panel); border: 1px solid var(--border);
+              border-radius: 10px; padding: 12px 16px; margin-bottom: 18px; font-size: 13px; }
+  #progress .track { height: 6px; background: var(--panel2); border-radius: 3px; margin-top: 8px; overflow: hidden; }
+  #progress .fill { height: 100%; background: var(--accent); width: 0; transition: width .3s; }
+  #progress .cur { color: var(--dim); margin-top: 6px; overflow: hidden;
+                   text-overflow: ellipsis; white-space: nowrap; }
+  .pill { font-size: 11px; padding: 2px 8px; border-radius: 10px; margin-left: 6px; }
+  .pill.warn { background: #3a2f10; color: var(--warn); }
+  .empty { color: var(--dim); text-align: center; padding: 60px 0; font-size: 14px; }
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+           background: var(--panel2); border: 1px solid var(--border); padding: 10px 18px;
+           border-radius: 8px; font-size: 13px; display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="bar">
+    <div>
+      <h1>book<span class="b">·</span>finder</h1>
+      <div class="sub"><span id="dir"></span> · <a href="/docs" style="color:var(--accent)">implementation docs</a></div>
+    </div>
+    <div>
+      <button id="rebuild" title="Re-index every book from scratch">↻ full rebuild</button>
+      <button id="resync" class="primary">⇅ resync<span id="pending"></span></button>
+    </div>
+  </div>
+  <div class="stats" id="stats"></div>
+
+  <div id="progress"><div id="progtext"></div>
+    <div class="track"><div class="fill" id="fill"></div></div>
+    <div class="cur" id="cur"></div>
+  </div>
+
+  <div class="searchrow">
+    <input id="q" type="text" placeholder="What do you want to learn about? e.g. breadth-first search, kv cache, attention…" autofocus>
+    <button class="primary" id="go">Search</button>
+  </div>
+  <div class="opts">
+    <label><input type="checkbox" id="llm"> AI reading plan <span id="llmstate"></span></label>
+  </div>
+  <div class="meta" id="meta"></div>
+  <div id="plan" style="display:none"></div>
+  <div id="results"></div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let pollTimer = null;
+
+function esc(s){ return (s||"").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function toast(msg){ const t=$("toast"); t.textContent=msg; t.style.display="block";
+  setTimeout(()=>t.style.display="none", 3500); }
+
+async function refreshStatus(){
+  try{
+    const s = await (await fetch("/api/status")).json();
+    window.BOOKS_DIR = s.books_dir;
+    $("dir").textContent = s.books_dir;
+    $("stats").innerHTML =
+      `<span><b>${s.db.books}</b> books indexed</span>` +
+      (s.db.skipped ? `<span><b>${s.db.skipped}</b> skipped/err</span>` : "") +
+      `<span><b>${s.db.chunks.toLocaleString()}</b> chunks</span>` +
+      `<span>model <b>${s.embedding_model.split("/").pop()}</b></span>` +
+      (s.db.last_ingested ? `<span>last sync <b>${s.db.last_ingested.replace("T"," ").slice(0,16)}</b> UTC</span>` : "");
+    const p = s.pending.new + s.pending.changed;
+    $("pending").textContent = p ? ` (${p} new)` : "";
+    $("pending").className = p ? "pill warn" : "";
+    $("llmstate").textContent = s.llm.available ? "(ollama ✓)" : "(needs ollama)";
+    if (!s.llm.available) { $("llm").checked = false; $("llm").disabled = true; } else { $("llm").disabled = false; }
+    updateProgress(s.ingestion);
+    return s.ingestion;
+  }catch(e){ return {state:"?"}; }
+}
+
+function updateProgress(st){
+  if (st.state === "running"){
+    $("progress").style.display = "block";
+    $("progtext").innerHTML = `Indexing ${st.full?"(full rebuild) ":""}<b>${st.done}</b>/${st.total}` +
+      (st.failed ? ` · <span style="color:var(--err)">${st.failed} failed</span>` : "");
+    $("fill").style.width = st.total ? (100*st.done/st.total)+"%" : "5%";
+    $("cur").textContent = st.current;
+    $("resync").disabled = true;
+  } else {
+    $("resync").disabled = false;
+    if (st.state === "done"){
+      $("progtext").innerHTML = `Done — ${st.ok} indexed` +
+        (st.failed ? `, <span style="color:var(--err)">${st.failed} failed</span>` : "") +
+        (st.removed ? `, ${st.removed} removed` : "");
+      $("fill").style.width = "100%";
+      $("cur").textContent = "";
+      setTimeout(()=> $("progress").style.display = "none", 6000);
+    } else if (st.state === "error"){
+      $("progtext").innerHTML = `<span style="color:var(--err)">Error: ${esc(st.message)}</span>`;
+    } else {
+      $("progress").style.display = "none";
+    }
+  }
+}
+
+async function poll(){
+  const st = await refreshStatus();
+  if (st && st.state === "running") pollTimer = setTimeout(poll, 800);
+}
+
+function render(data, q){
+  const el = $("results");
+  if (data.reading_plan){
+    $("plan").style.display = "block";
+    $("plan").innerHTML = "<h2>AI reading plan</h2>" + esc(data.reading_plan);
+  } else { $("plan").style.display = "none"; }
+  if (!data.results.length){
+    el.innerHTML = `<div class="empty">No matches yet. ${data.chunks_searched===0 ?
+      'The library isn’t indexed — hit <b>resync</b> first.' : 'Try a different query.'}</div>`;
+    return;
+  }
+  const terms = q.toLowerCase().split(/[^a-z0-9+#]+/).filter(t => t.length > 2);
+  const hl = s => { let out = esc(s);
+    for (const t of terms) out = out.replace(new RegExp("("+t.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+")","ig"), "<mark>$1</mark>");
+    return out; };
+  el.innerHTML = data.results.map(r => {
+    const pages = r.page_start ? `pp. ${r.page_start}${r.page_end && r.page_end!==r.page_start ? "–"+r.page_end : ""}` : "";
+    const dir = r.rel_path.split("/").slice(0,-1).join("/");
+    return `<div class="card">
+      <div class="side"><div class="score">${r.score.toFixed(3)}</div><div class="folder">${esc(dir)}</div></div>
+      <div class="book">${esc(r.book_title)}<span class="fmt">${r.format}</span></div>
+      ${r.authors ? `<div style="color:var(--dim);font-size:12.5px">${esc(r.authors)}</div>` : ""}
+      <div class="chapter">§ ${esc(r.chapter)} <span class="pages">${pages}${r.mentions>1 ? " · "+r.mentions+" matches" : ""}</span></div>
+      <div class="snippet">${hl(r.snippet)}…</div>
+      <div class="filepath"><code>${esc(r.rel_path)}</code></div>
+      <button class="open" onclick="openBook(${r.book_id})">open book</button>
+      <button class="open" onclick="copyPath('${r.rel_path.replace(/'/g, "\\'")}')">copy path</button>
+      <button class="open" onclick="revealBook('${r.rel_path.replace(/'/g, "\\'")}')">reveal in Finder</button>
+    </div>`;
+  }).join("");
+}
+
+async function openBook(id){
+  const r = await fetch(`/api/books/${id}/open`, {method:"POST"});
+  toast(r.ok ? "Opening in your default reader…" : "Could not open file");
+}
+function fullPath(rel){ const base = (window.BOOKS_DIR || "").replace(/\/$/, ""); return base + "/" + rel; }
+async function copyPath(rel){
+  try { await navigator.clipboard.writeText(fullPath(rel)); toast("Path copied to clipboard"); }
+  catch(e){ toast("Clipboard blocked — select & copy the path manually"); }
+}
+async function revealBook(rel){
+  const r = await fetch(`/api/reveal?path=${encodeURIComponent(rel)}`, {method:"POST"});
+  toast(r.ok ? "Revealing in Finder…" : "Could not reveal file");
+}
+
+async function doSearch(){
+  const q = $("q").value.trim();
+  if (!q) return;
+  $("go").disabled = true;
+  $("meta").textContent = "searching…";
+  try{
+    const url = `/api/search?q=${encodeURIComponent(q)}&k=12` + ($("llm").checked ? "&llm=1" : "");
+    const data = await (await fetch(url)).json();
+    $("meta").textContent = `${data.chunks_searched.toLocaleString()} chunks searched in ${data.ms} ms` +
+      (data.results.length ? ` · top ${data.results.length} chapters` : "");
+    render(data, q);
+  }catch(e){ $("meta").textContent = "search failed: " + e; }
+  finally{ $("go").disabled = false; }
+}
+
+$("go").onclick = doSearch;
+$("q").addEventListener("keydown", e => { if (e.key === "Enter") doSearch(); });
+$("resync").onclick = async () => {
+  await fetch("/api/ingest", {method:"POST"});
+  poll();
+};
+$("rebuild").onclick = async () => {
+  if (!confirm("Re-index the entire library from scratch? This re-reads every book.")) return;
+  await fetch("/api/ingest?full=1", {method:"POST"});
+  poll();
+};
+
+poll();
+</script>
+</body>
+</html>

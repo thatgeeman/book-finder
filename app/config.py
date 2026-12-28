@@ -1,0 +1,94 @@
+"""Application settings.
+
+Resolution order (later wins): built-in defaults -> config.yaml ->
+environment variables. See config.example.yaml for the schema.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+CONFIG_PATH = Path(os.environ.get("BOOK_FINDER_CONFIG", PROJECT_ROOT / "config.yaml"))
+
+DEFAULTS = {
+    "books_dir": "~/books",
+    "rag_dir": None,  # resolved to <books_dir>/.rag when unset
+    "embedding_model": "BAAI/bge-small-en-v1.5",
+    "host": "127.0.0.1",
+    "port": 8181,
+    "ollama": {"url": "http://localhost:11434", "model": "llama3.2"},
+}
+
+
+def _load_file_settings() -> dict:
+    if not CONFIG_PATH.exists():
+        example = PROJECT_ROOT / "config.example.yaml"
+        if example.exists():
+            try:
+                CONFIG_PATH.write_text(example.read_text())
+                print(f"[book-finder] created {CONFIG_PATH} from example — edit books_dir")
+            except OSError:
+                pass
+        return {}
+    try:
+        import yaml
+
+        with CONFIG_PATH.open() as fh:
+            data = yaml.safe_load(fh) or {}
+        if not isinstance(data, dict):
+            raise ValueError("config.yaml must contain a mapping")
+        return data
+    except Exception as exc:
+        raise SystemExit(f"error reading {CONFIG_PATH}: {exc}")
+
+
+def _resolve() -> dict:
+    cfg = {**DEFAULTS, **_load_file_settings()}
+    cfg["ollama"] = {**DEFAULTS["ollama"], **(cfg.get("ollama") or {})}
+    for key, env in (
+        ("books_dir", "BOOKS_DIR"),
+        ("embedding_model", "EMBEDDING_MODEL"),
+        ("host", "HOST"),
+        ("ollama.url", "OLLAMA_URL"),
+        ("ollama.model", "OLLAMA_MODEL"),
+    ):
+        val = os.environ.get(env)
+        if val:
+            if "." in key:
+                top, sub = key.split(".")
+                cfg[top][sub] = val
+            else:
+                cfg[key] = val
+    if os.environ.get("RAG_DIR"):
+        cfg["rag_dir"] = os.environ["RAG_DIR"]
+    if os.environ.get("PORT"):
+        cfg["port"] = int(os.environ["PORT"])
+    return cfg
+
+
+_CFG = _resolve()
+
+BOOKS_DIR = Path(_CFG["books_dir"]).expanduser().resolve()
+RAG_DIR = (
+    Path(_CFG["rag_dir"]).expanduser().resolve()
+    if _CFG.get("rag_dir")
+    else BOOKS_DIR / ".rag"
+)
+DB_PATH = RAG_DIR / "books.db"
+MATRIX_PATH = RAG_DIR / "vectors.npz"  # derived fast-load vector cache
+
+# The embedding model is pinned in the index database. Changing it triggers a
+# full re-index, which is required because vector spaces are not comparable.
+EMBEDDING_MODEL = _CFG["embedding_model"]
+
+HOST = _CFG["host"]
+PORT = int(_CFG["port"])
+OLLAMA_URL = _CFG["ollama"]["url"]
+OLLAMA_MODEL = _CFG["ollama"]["model"]
+
+BOOK_EXTENSIONS = {".pdf", ".epub"}
+
+MAX_CHUNK_CHARS = 1200
+MIN_CHAPTER_CHARS = 100
+FALLBACK_PAGES_PER_CHUNK = 6  # for PDFs without a table of contents

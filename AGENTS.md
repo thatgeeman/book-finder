@@ -1,0 +1,45 @@
+# AGENTS.md
+
+Local webapp: semantic chapter-level search over a Google-Drive-synced book library
+(PDF/EPUB). Python 3.10–3.12 preferred (onnxruntime has no Intel-Mac wheels for
+3.13; `run.sh` auto-picks an interpreter), FastAPI, vanilla-JS single page UI.
+
+## Commands
+
+- Run app: `./run.sh` (creates `.venv`, installs deps, serves :8181)
+- Manual: `.venv/bin/uvicorn app.main:app --port 8181`
+- Smoke tests: `.venv/bin/python tests/smoke_test.py` (uses a fixture corpus, not the real library)
+
+## Layout
+
+- `app/config.py` — settings pipeline: built-in defaults < `config.yaml` (gitignored,
+  template: `config.example.yaml`) < environment variables. `RAG_DIR` defaults to
+  `$BOOKS_DIR/.rag` (inside the library on purpose — it syncs to other devices).
+  Never hardcode user-specific paths anywhere; keep the repo publishable.
+- `app/extractor.py` — PDF (PyMuPDF TOC → page-window fallback) and EPUB (heading
+  splits) → chapter-level chunks with page ranges.
+- `app/store.py` — SQLite (`books`, `chunks`, `meta`) + `vectors.npz` derived cache.
+- `app/ingest.py` — disk scan (skips hidden dirs → `.rag` is never ingested), diffing,
+  background ingest thread, embedding via fastembed (`BAAI/bge-small-en-v1.5`, pinned).
+- `app/search.py` — numpy cosine search, chapter aggregation, title keyword boost.
+- `app/llm.py` — optional Ollama reading plan; must stay optional and non-blocking.
+- `app/main.py` — API routes + static hosting. `app/static/index.html` — the whole UI.
+- `docs/IMPLEMENTATION.md` — technical reference, rendered in-app at `/docs`. Keep it
+  in sync with any pipeline/storage/scoring changes.
+- `docs/TODO.md` — maintained work-item list (any `docs/*.md` is served at
+  `/docs/<name>`). Update it whenever scope or priorities change; move finished
+  items to Done.
+
+## Conventions
+
+- Never ingest anything from hidden directories (`.rag`, `.git`, …) — guard exists in
+  `ingest.scan_files()`; keep it intact if refactoring.
+- The embedding model is stamped in DB `meta`; a mismatch triggers full re-embed. Keep
+  normalization unit-length at both ingest and query time.
+- Chunks are embedded with a `"book › chapter\n\n<text>"` contextual header (raw text is
+  stored for display). Whole chapters are ingested deliberately — do not switch to
+  first-pages-only sampling; chapter openers already get their matching signal from
+  the header.
+- Keep the app fully offline-capable; no cloud APIs. Dependencies must be small enough
+  for a laptop (no torch — fastembed/ONNX by design).
+- Don't commit `.venv`, the `.rag` database, or any book files.

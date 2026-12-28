@@ -1,0 +1,118 @@
+"""End-to-end smoke test against a small fixture corpus.
+
+Usage:
+    BOOKS_DIR=/path/to/test-corpus RAG_DIR=/tmp/rag-test .venv/bin/python tests/smoke_test.py
+
+Verifies: scan/diff, PDF+EPUB ingestion, .rag exclusion, semantic search quality,
+and re-sync picking up changes.
+"""
+import os
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from app import store  # noqa: E402
+from app.ingest import JOB, compute_diff, scan_files  # noqa: E402
+from app.search import search  # noqa: E402
+
+FAILURES = []
+
+
+def check(name, cond, extra=""):
+    status = "PASS" if cond else "FAIL"
+    print(f"  [{status}] {name}" + (f" — {extra}" if extra else ""))
+    if not cond:
+        FAILURES.append(name)
+
+
+def wait_for_job(timeout=1800):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        if JOB.status["state"] in ("done", "error"):
+            return JOB.status
+        time.sleep(1)
+    raise TimeoutError("ingestion did not finish")
+
+
+def main():
+    books_dir = os.environ.get("BOOKS_DIR", "")
+    rag_dir = os.environ.get("RAG_DIR", "")
+    assert rag_dir and ".rag-test" in rag_dir, "refusing to run without an isolated RAG_DIR"
+    print(f"corpus: {books_dir}\nrag:    {rag_dir}\n")
+
+    print("1. scanning")
+    files = scan_files()
+    check("finds books", len(files) >= 3, f"{len(files)} files")
+    check("no hidden dirs ingested", all(not any(p.startswith(".") for p in f.split("/")) for f in files))
+
+    print("2. ingestion")
+    store.init_db()
+    assert JOB.start(full=True), "job did not start"
+    st = wait_for_job()
+    print(f"     state={st['state']} ok={st['ok']} failed={st['failed']} errors={st['errors'][:2]}")
+    check("ingestion done", st["state"] == "done")
+    check("no failures", st["failed"] == 0)
+    stats = store.stats()
+    check("chunks created", stats["chunks"] > 50, f"{stats['chunks']} chunks from {stats['books']} books")
+
+    print("3. semantic search")
+    probes = {
+        "gradient descent optimization": ["optimization"],
+        "gaussian mixture models": ["pattern recognition"],
+        "causal inference": ["causal"],
+        "vector embeddings": [],
+    }
+    for q, expected_any in probes.items():
+        res = search(q, k=5)
+        tops = [r["book_title"].lower() for r in res["results"]]
+        ok = len(res["results"]) > 0
+        if expected_any:
+            ok = ok and any(any(e in t for e in expected_any) for t in tops[:2])
+        check(
+            f"query '{q}'",
+            ok,
+            f"top: {res['results'][0]['book_title'][:40]} § {res['results'][0]['chapter'][:40]}"
+            + (f" pp.{res['results'][0]['page_start']}" if res["results"][0]["page_start"] else "")
+            if res["results"] else "no results",
+        )
+        assert res["ms"] >= 0
+
+    print("4. chapter metadata")
+    res = search("bayesian probability", k=8)["results"]
+    has_pages = any(r["page_start"] for r in res if r["format"] == "pdf")
+    real_chapters = any(
+        not r["chapter"].startswith("Pages ") for r in res if r["format"] == "pdf"
+    )
+    check("pdf results carry page numbers", has_pages)
+    check("pdf results use TOC chapter titles", real_chapters,
+          res[0]["chapter"][:60] if res else "")
+
+    print("5. incremental resync")
+    diff = compute_diff()
+    check("clean after ingest", not diff["new"] and not diff["changed"],
+          f"new={len(diff['new'])} changed={len(diff['changed'])}")
+    probe = next(iter(scan_files()))
+    removed_book = Path(books_dir) / probe
+    renamed = removed_book.with_name("x-renamed" + removed_book.suffix)
+    removed_book.rename(renamed)
+    diff = compute_diff()
+    check("rename = 1 new + 1 removed", len(diff["new"]) == 1 and len(diff["removed"]) == 1,
+          str(diff))
+    renamed.rename(removed_book)
+    diff = compute_diff()
+    check("restored", not diff["new"] and not diff["removed"])
+
+    print("6. .rag exclusion")
+    check("rag dir not scanned", all(not f.startswith(".rag") for f in scan_files()))
+
+    print()
+    if FAILURES:
+        print(f"FAILED: {len(FAILURES)} checks: {FAILURES}")
+        sys.exit(1)
+    print("ALL CHECKS PASSED")
+
+
+if __name__ == "__main__":
+    main()

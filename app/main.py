@@ -1,0 +1,154 @@
+"""FastAPI app: search API, ingestion control, static UI."""
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import store
+from .config import BOOKS_DIR, EMBEDDING_MODEL, OLLAMA_MODEL, PROJECT_ROOT, RAG_DIR
+from .ingest import JOB, compute_diff
+from .llm import ollama_available, reading_plan
+from .search import search
+
+STATIC_DIR = Path(__file__).parent / "static"
+
+app = FastAPI(title="book-finder", docs_url="/api/docs", redoc_url=None)
+
+
+@app.on_event("startup")
+def startup():
+    store.init_db()
+
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+DOCS_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>book-finder — implementation</title>
+<style>
+ body {{ max-width: 880px; margin: 0 auto; padding: 32px 24px 96px; background: #0f1115;
+   color: #e6e8ee; font: 15px/1.65 -apple-system, "SF Pro Text", "Segoe UI", sans-serif; }}
+ a {{ color: #6ea8fe; }} h1, h2, h3 {{ line-height: 1.3; }}
+ h1 {{ font-size: 24px; }} h2 {{ font-size: 19px; margin-top: 40px;
+   border-bottom: 1px solid #2a2f3a; padding-bottom: 6px; }}
+ h3 {{ font-size: 16px; }} code {{ font-family: ui-monospace, "SF Mono", Menlo, monospace;
+   font-size: 12.5px; background: #1e222b; padding: 2px 5px; border-radius: 4px; }}
+ pre {{ background: #171a21; border: 1px solid #2a2f3a; border-radius: 10px;
+   padding: 14px 16px; overflow-x: auto; }}
+ pre code {{ background: none; padding: 0; font-size: 12.5px; }}
+ table {{ border-collapse: collapse; font-size: 13.5px; }}
+ th, td {{ border: 1px solid #2a2f3a; padding: 6px 12px; text-align: left; }}
+ th {{ background: #171a21; }} blockquote {{ border-left: 3px solid #4cc38a;
+   margin-left: 0; padding-left: 16px; color: #9aa3b2; }}
+ .back {{ font-size: 13px; }}
+</style></head><body><p class="back"><a href="/">← back to search</a></p>
+{body}
+</body></html>"""
+
+
+def _render_doc(name: str) -> str:
+    """Render docs/<name> thematically; /docs shows IMPLEMENTATION.md."""
+    docs_dir = (PROJECT_ROOT / "docs").resolve()
+    md_path = (docs_dir / name).resolve()
+    if docs_dir not in md_path.parents or md_path.suffix != ".md" or not md_path.exists():
+        raise HTTPException(404, "no such doc page")
+    import markdown
+
+    body = markdown.markdown(
+        md_path.read_text(encoding="utf-8"),
+        extensions=["tables", "fenced_code"],
+    )
+    links = []
+    for p in sorted(docs_dir.glob("*.md")):
+        label = "Implementation" if p.stem == "IMPLEMENTATION" else p.stem.title()
+        href = "/docs" if p.stem == "IMPLEMENTATION" else f"/docs/{p.stem}"
+        links.append(f'<a href="{href}">{label}</a>')
+    nav = " · ".join(links)
+    return DOCS_PAGE.format(body=body).replace("← back to search</a>", f"← back to search</a> · {nav}")
+
+
+@app.get("/docs", response_class=HTMLResponse)
+def docs():
+    """Render docs/IMPLEMENTATION.md so it is readable inside the app too."""
+    return _render_doc("IMPLEMENTATION.md")
+
+
+@app.get("/docs/{name}", response_class=HTMLResponse)
+def docs_named(name: str):
+    return _render_doc(name if name.endswith(".md") else f"{name}.md")
+
+
+@app.get("/api/status")
+def status():
+    diff = compute_diff() if BOOKS_DIR.exists() else {"new": [], "changed": [], "removed": []}
+    llm = ollama_available()
+    return {
+        "books_dir": str(BOOKS_DIR),
+        "books_dir_exists": BOOKS_DIR.exists(),
+        "rag_dir": str(RAG_DIR),
+        "embedding_model": EMBEDDING_MODEL,
+        "db": store.stats(),
+        "pending": {"new": len(diff["new"]), "changed": len(diff["changed"]), "removed": len(diff["removed"])},
+        "ingestion": JOB.status,
+        "llm": {"available": llm["ok"], "model": OLLAMA_MODEL, "models": llm.get("models", [])},
+    }
+
+
+@app.post("/api/ingest")
+def start_ingest(full: bool = Query(False)):
+    if not BOOKS_DIR.exists():
+        raise HTTPException(400, f"books dir not found: {BOOKS_DIR}")
+    if not JOB.start(full=full):
+        raise HTTPException(409, "ingestion already running")
+    return {"started": True, "full": full}
+
+
+@app.get("/api/ingest/status")
+def ingest_status():
+    return JOB.status
+
+
+@app.get("/api/search")
+def api_search(q: str = Query(..., min_length=1), k: int = Query(12, ge=1, le=50),
+               llm: bool = Query(False)):
+    out = search(q, k=k)
+    if llm and out["results"]:
+        out["reading_plan"] = reading_plan(q, out["results"])
+    return out
+
+
+@app.post("/api/books/{book_id}/open")
+def open_book(book_id: int):
+    with store.connect() as conn:
+        row = conn.execute("SELECT rel_path FROM books WHERE id=?", (book_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "book not found")
+    path = (BOOKS_DIR / row["rel_path"]).resolve()
+    if BOOKS_DIR not in path.parents or not path.exists():
+        raise HTTPException(404, "file not found on disk")
+    subprocess.Popen(["open", str(path)])
+    return {"opened": str(path)}
+
+
+@app.post("/api/reveal")
+def reveal(path: str = Query(...)):
+    full = (BOOKS_DIR / path).resolve()
+    if BOOKS_DIR not in full.parents or not full.exists():
+        raise HTTPException(404, "file not found on disk")
+    subprocess.Popen(["open", "-R", str(full)])
+    return {"revealed": str(full)}
+
+
+@app.get("/api/books/problematic")
+def problematic():
+    return {"books": [b for b in store.list_books_summary() if b["status"] != "indexed"]}
+
+
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
