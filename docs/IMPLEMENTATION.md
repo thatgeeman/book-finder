@@ -61,6 +61,13 @@ the owner thread, which keeps SQLite single-writer (WAL) and removes any need
 for file-lock coordination between workers. `workers: 1` keeps a serial fast
 path and is also used automatically for runs of one book.
 
+A sync can be stopped cooperatively (`POST /api/ingest/stop`, or the stop
+button in the UI): the run halts between books, pending extractions are
+cancelled, and everything committed so far stays indexed, so the next sync
+resumes where it left off. That is the intended way to apply
+ingestion-relevant config changes (new `workers`, library contents) — stop,
+then start again.
+
 The database stores an `embedding_model` stamp. If the configured model
 differs from the stamp, the next sync is automatically promoted to a full
 rebuild, because vector spaces are not comparable across models.
@@ -192,6 +199,7 @@ without the LLM. To use Ollama, set `base_url` to
 | `/api/config/test-llm` | POST | Send a real chat completion with given/saved llm settings; returns status, latency, reply, or error body |
 | `/api/ingest?full=1` | POST | Start incremental (default) or full re-index; 409 if running |
 | `/api/ingest/status` | GET | Live progress (`state`, `done/total`, `current`, `errors`) |
+| `/api/ingest/stop` | POST | Cooperative cancel; committed books stay indexed |
 | `/api/reveal?path=…` | POST | Reveal in the file manager |
 | `/api/books/problematic` | GET | Books skipped or failed during ingestion |
 

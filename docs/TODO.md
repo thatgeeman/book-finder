@@ -31,6 +31,8 @@ to **Done** as they land; keep this file current with the code.
 - [x] Results grouped per book (`groups` in the API), collapsible book
       sections in the UI (top group open), LLM prompt receives the same
       book-bucketed layout with continuous chapter numbering
+- [x] Stop / resume for syncs: cooperative cancel (`POST /api/ingest/stop`),
+      UI stop button + settings sync box; committed books persist
 - [x] Issue templates + in-app *copy diagnostics* and issue-chooser link
 - [x] Parallel ingestion: N extraction processes overlap the owner thread's
       embed+commit (config `ingest.workers`, default 2, editable in settings)

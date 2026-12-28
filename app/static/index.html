@@ -98,7 +98,10 @@
   </div>
   <div class="stats" id="stats"></div>
 
-  <div id="progress"><div id="progtext"></div>
+  <div id="progress"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+      <div id="progtext" style="flex:1"></div>
+      <button id="stopsync" style="display:none;padding:4px 12px;font-size:12px">stop</button>
+    </div>
     <div class="track"><div class="fill" id="fill"></div></div>
     <div class="cur" id="cur"></div>
   </div>
@@ -158,8 +161,18 @@ function updateProgress(st){
     $("fill").style.width = st.total ? (100*st.done/st.total)+"%" : "5%";
     $("cur").textContent = Array.isArray(st.current) ? st.current.join("  +  ") : (st.current || "");
     $("resync").disabled = true;
+    $("stopsync").style.display = "inline";
   } else {
     $("resync").disabled = false;
+    $("stopsync").style.display = "none";
+    if (st.state === "stopped"){
+      $("progress").style.display = "block";
+      $("progtext").innerHTML = `Stopped at <b>${st.done}</b>/${st.total}` +
+        (st.failed ? ` · <span style="color:var(--err)">${st.failed} failed</span>` : "") +
+        ` — hit <b>resync</b> to continue`;
+      $("cur").textContent = "";
+      return;
+    }
     if (st.state === "done"){
       $("progtext").innerHTML = `Done — ${st.ok} indexed` +
         (st.failed ? `, <span style="color:var(--err)">${st.failed} failed</span>` : "") +
@@ -261,6 +274,11 @@ async function doSearch(){
   finally{ $("go").disabled = false; }
 }
 
+$("stopsync").onclick = async () => {
+  $("stopsync").disabled = true;
+  await post("/api/ingest/stop").catch(() => {});
+  $("stopsync").disabled = false;
+};
 $("diag").onclick = async e => {
   e.preventDefault();
   try {

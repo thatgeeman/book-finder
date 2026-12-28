@@ -41,7 +41,9 @@ On first run this creates a virtualenv, installs dependencies, and creates
 `config.yaml` from the example. Set `books_dir` in `config.yaml` to your
 library, re-run `./run.sh`, then open the app at <http://127.0.0.1:8181> and
 press **resync** to build the index. Indexing is a one-time cost proportional
-to library size; subsequent syncs are incremental.
+to library size; subsequent syncs are incremental. A running sync can be
+halted with **stop** (committed books stay indexed), which is also the way to
+apply ingestion-related setting changes promptly.
 
 ## Configuration
 

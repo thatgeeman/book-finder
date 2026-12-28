@@ -46,6 +46,14 @@ Local webapp: semantic chapter-level search over a Google-Drive-synced book libr
   links to the chooser (`repo_url` config) and offers *copy diagnostics* via
   `GET /api/diagnostics` (never include secrets in diagnostics).
 
+## Agent skills
+
+Matt Pocock's skills are installed globally at
+`~/.config/opencode/skills/mattpocock` (update: `git -C ... pull`). Relevant for this
+repo: **tdd** when writing tests (see `tests/`), **diagnosing-bugs** for anything
+broken or slow, **code-review** before large merges, **research** for fact
+gathering, **writing-for-agents** when editing this file or skills. Invoke by ID.
+
 ## Conventions
 
 - Never ingest anything from hidden directories (`.rag`, `.git`, …) — guard exists in

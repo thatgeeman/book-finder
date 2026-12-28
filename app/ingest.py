@@ -8,6 +8,8 @@ single-writer and no file-lock coordination is needed beyond its own WAL."""
 from __future__ import annotations
 
 import concurrent.futures as cf
+import multiprocessing as mp
+import os
 import threading
 import traceback
 from pathlib import Path
@@ -124,6 +126,13 @@ def _extract_worker(rel: str):
     return rel, st.st_mtime, st.st_size, path.suffix[1:].lower(), extract_book(path)
 
 
+# macOS defaults to spawn, whose children re-import __main__ — under uvicorn
+# that hangs the pool at startup. fork children inherit the already-imported
+# extractor and touch nothing shared (only the owner thread writes to SQLite),
+# so fork is the safe context everywhere on POSIX.
+_MP_CONTEXT = mp.get_context("fork") if os.name == "posix" else None
+
+
 class IngestionJob:
     def __init__(self):
         self.lock = threading.Lock()
@@ -156,6 +165,14 @@ class IngestionJob:
             self.thread = threading.Thread(target=self._run, args=(full,), daemon=True)
             self.thread.start()
             return True
+
+    def is_running(self) -> bool:
+        return bool(self.thread and self.thread.is_alive())
+
+    def stop(self) -> None:
+        """Cooperative cancel: the run stops between books; work committed so
+        far stays in the index, so a later sync resumes incrementally."""
+        self._stop.set()
 
     def _run(self, full: bool):
         import datetime
@@ -204,6 +221,9 @@ class IngestionJob:
             if workers == 1 or len(targets) < 2:
                 # serial path: simple and avoids pool startup for tiny runs
                 for rel in targets:
+                    if self._stop.is_set():
+                        st["state"] = "stopped"
+                        break
                     st["current"] = [rel]
                     path = BOOKS_DIR / rel
                     try:
@@ -217,10 +237,12 @@ class IngestionJob:
                 # parallel path: bounded in-flight window, owner consumes as
                 # extractions finish (completion order, not alphabetical)
                 todo = iter(targets)
-                with cf.ProcessPoolExecutor(max_workers=workers) as pool:
+                with cf.ProcessPoolExecutor(max_workers=workers, mp_context=_MP_CONTEXT) as pool:
                     inflight: dict[cf.Future, str] = {}
 
                     def submit_next() -> bool:
+                        if self._stop.is_set():
+                            return False
                         try:
                             rel = next(todo)
                         except StopIteration:
@@ -231,8 +253,13 @@ class IngestionJob:
                     for _ in range(workers):
                         submit_next()
                     while inflight:
+                        if self._stop.is_set():
+                            pool.shutdown(wait=False, cancel_futures=True)
+                            inflight.clear()
+                            st["state"] = "stopped"
+                            break
                         st["current"] = sorted(inflight.values())
-                        done, _ = cf.wait(inflight, return_when=cf.FIRST_COMPLETED)
+                        done, _ = cf.wait(inflight, return_when=cf.FIRST_COMPLETED, timeout=0.5)
                         for fut in done:
                             rel = inflight.pop(fut)
                             submit_next()
@@ -246,7 +273,8 @@ class IngestionJob:
                             st["done"] += 1
 
             store.rebuild_vector_cache()
-            st["state"] = "done"
+            if st["state"] == "running":
+                st["state"] = "done"
         except Exception as e:
             st["state"] = "error"
             st["message"] = f"{type(e).__name__}: {e}"

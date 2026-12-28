@@ -29,6 +29,12 @@ STATIC_DIR = Path(__file__).parent / "static"
 
 app = FastAPI(title="book-finder", docs_url="/api/docs", redoc_url=None)
 
+# Debug hook: `kill -USR1 <pid>` dumps all thread stacks to stderr.
+import faulthandler as _faulthandler
+import signal as _signal
+
+_faulthandler.register(_signal.SIGUSR1)
+
 # Per-process token required on state-changing endpoints. It is only handed
 # out inside the served index page, which cross-origin pages cannot read
 # (CORS); the host guard below additionally blocks DNS-rebinding access.
@@ -215,6 +221,14 @@ def start_ingest(full: bool = Query(False)):
 @app.get("/api/ingest/status")
 def ingest_status():
     return JOB.status
+
+
+@app.post("/api/ingest/stop", dependencies=[Depends(require_token)])
+def stop_ingest():
+    if not JOB.is_running():
+        raise HTTPException(409, "no ingestion running")
+    JOB.stop()
+    return {"stopping": True}
 
 
 @app.get("/api/search")
