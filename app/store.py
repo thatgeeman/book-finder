@@ -398,6 +398,17 @@ def remove_topic_everywhere(topic: str) -> int:
     return changed
 
 
+def delete_history_row(kind: str, row_id: int) -> bool:
+    """Delete one stored history row (kind: 'search' or 'plan'). Returns True
+    when a row was deleted."""
+    table = {"search": "searches", "plan": "plans"}.get(kind)
+    if table is None:
+        return False
+    with connect() as conn:
+        cur = conn.execute(f"DELETE FROM {table} WHERE id=?", (row_id,))
+    return cur.rowcount > 0
+
+
 def list_searches(page: int = 0, per_page: int = 5, tag: str = "") -> dict:
     where, args = "WHERE 1=1", []
     if tag:
@@ -464,8 +475,9 @@ def backfill_plans_from_jsonl(jsonl_path) -> int:
 
 
 def list_plans(page: int = 0, per_page: int = 5, tag: str = "") -> dict:
-    """Successful plans only, newest first."""
-    where = "WHERE ok=1"
+    """Successful plans only, newest first. Plan-log rows without a plan
+    text (planner/retrieval stage entries) are not history items."""
+    where = "WHERE ok=1 AND plan IS NOT NULL AND plan != ''"
     args: list = []
     if tag:
         where += " AND topics LIKE ?"

@@ -46,6 +46,13 @@ to **Done** as they land; keep this file current with the code.
 - [x] History: `searches` + `plans` tables (dual-written with JSONL), repeat
       queries served cached (`cached:true`) — index-size-guarded so ingestion
       invalidates; `/history` with tag cloud, tabs and 5-per-page pagination
+- [x] History: per-item delete (`/api/history/remove`, × on each card) plus
+      the earlier tag removal; plans history lists only real plans (stage
+      log entries without plan text are filtered out)
+- [x] AI plans render as Markdown in the UI and history (server-side,
+      same renderer as the docs pages; raw HTML escaped) with total elapsed
+      shown and recorded; live progress line (stage + elapsed) polled from
+      `/api/plan_status` while the agentic pipeline runs
 - [x] `/library`: ingested documents with idf-damped topic tags (NLTK
       stopwords) + startup backfill; pending queue from the diff
 - [x] NLTK for stopword lexicon/token processing (regex fallback offline)

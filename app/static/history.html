@@ -36,6 +36,11 @@
   .books { color: var(--dim); font-size: 13px; margin-top: 8px; }
   .plan { white-space: pre-wrap; font-size: 13.5px; color: var(--text); margin-top: 10px;
           border-top: 1px solid var(--border); padding-top: 10px; }
+  .plan.md { white-space: normal; }
+  .plan.md h1, .plan.md h2, .plan.md h3 { font-size: 13.5px; margin: 8px 0 4px; color: var(--accent2); }
+  .plan.md p { margin: 4px 0; }
+  .plan.md ul, .plan.md ol { margin: 4px 0; padding-left: 22px; }
+  .plan.md li { margin: 2px 0; }
   details.pcard summary { cursor: pointer; list-style: none; }
   details.pcard summary::-webkit-details-marker { display: none; }
   details.pcard summary::before { content: "▸"; color: var(--dim); font-size: 12px; margin-right: 6px; }
@@ -52,6 +57,9 @@
                   border-radius: 8px; padding: 6px 16px; cursor: pointer; }
   .pager button:disabled { opacity: .4; cursor: default; }
   .empty { color: var(--dim); text-align: center; padding: 50px 0; }
+  .xdel { float: right; cursor: pointer; color: var(--dim); font-weight: 700;
+          margin-left: 10px; font-size: 14px; }
+  .xdel:hover { color: #ff6b6b; }
 </style>
 </head>
 <body>
@@ -83,6 +91,14 @@ async function removeTopic(payload, ev){
   ev && ev.stopPropagation();
   const r = await post("/api/history/topic/remove", payload);
   if (!r.ok){ alert("could not remove tag"); return; }
+  loadCloud(); loadList();
+}
+
+async function removeItem(kind, id, ev){
+  ev && ev.stopPropagation();
+  if (!confirm("Delete this history item?")) return;
+  const r = await post("/api/history/remove", {kind, id});
+  if (!r.ok){ alert("could not remove item"); return; }
   loadCloud(); loadList();
 }
 
@@ -125,6 +141,7 @@ function searchCard(s){
     return `<div class="chrow"><span class="b">${esc(g.book_title)}</span></div>${chans}`;
   }).join("");
   return `<div class="card">
+    <span class="xdel" title="delete this item" onclick='removeItem("search", ${s.id}, event)'>×</span>
     <div class="q">${esc(s.query)}</div>
     <div class="meta">${fmtTs(s.ts)} · k=${s.k} · ${s.chunks_searched.toLocaleString()} chunks · ${s.ms} ms <span class="cached">· stored</span></div>
     <div style="margin-top:6px">${topicChips(s.topics, {kind: "search", id: s.id})}</div>
@@ -136,12 +153,13 @@ function planCard(p){
   const preview = (p.plan || "").split("\n").filter(Boolean)[0] || "";
   return `<details class="card pcard">
     <summary>
+      <span class="xdel" title="delete this item" onclick='removeItem("plan", ${p.id}, event)'>×</span>
       <div class="q">${esc(p.query)}</div>
       <div class="meta">${fmtTs(p.ts)} · ${esc(p.model)} · ${p.latency_ms ? p.latency_ms+" ms" : ""} <span class="cached">· stored plan</span></div>
       <div style="margin-top:4px">${topicChips(p.topics, {kind: "plan", id: p.id})}</div>
       <div class="meta" style="margin-top:4px">${esc(preview.slice(0, 110))}…</div>
     </summary>
-    <div class="plan">${esc(p.plan || "")}</div>
+    <div class="plan${p.plan_html ? " md" : ""}">${p.plan_html || esc(p.plan || "")}</div>
   </details>`;
 }
 

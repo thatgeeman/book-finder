@@ -50,6 +50,13 @@
   .planknown { color: var(--dim); font-size: 12px; margin-top: 2px; }
   #planchev { display: inline-block; width: 14px; }
   #plantext { margin-top: 8px; white-space: pre-wrap; }
+  #plantext.md { white-space: normal; }
+  #plantext.md h1, #plantext.md h2, #plantext.md h3 { font-size: 14px;
+    margin: 10px 0 4px; color: var(--accent2); }
+  #plantext.md p { margin: 4px 0; }
+  #plantext.md ul, #plantext.md ol { margin: 4px 0; padding-left: 22px; }
+  #plantext.md li { margin: 2px 0; }
+  #plantext.md code { background: var(--panel2); border-radius: 4px; padding: 0 4px; }
   .card { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px;
           padding: 12px 16px; margin-bottom: 10px; position: relative; }
   .card:hover { border-color: #3a4250; }
@@ -126,6 +133,7 @@
     <label><input type="checkbox" id="llm"> AI reading plan <span id="llmstate"></span></label>
   </div>
   <div class="meta" id="meta"></div>
+  <div class="meta" id="planprog" style="display:none; margin-top:-4px; color:var(--accent)"></div>
   <div class="meta" id="rerunrow" style="display:none; margin-top:-6px">
     <a href="#" id="rerun">⌦ rerun search</a>
     <span style="margin-left:8px">— recomputes if you ingested more books since</span>
@@ -241,9 +249,10 @@ function render(data, q){
     }
     $("plan").innerHTML =
       `<div class="planhead" onclick="togglePlan()"><span id="planchev">▾</span> <b>AI reading plan</b>` +
-      `${data.plan_cached ? '<span class="meta" style="margin-left:8px">· stored</span>' : ""}</div>` +
+      `${data.plan_cached ? '<span class="meta" style="margin-left:8px">· stored</span>' : ""}` +
+      `${data.plan_ms ? `<span class="meta" style="margin-left:8px">· took ${Math.round(data.plan_ms / 1000)}s</span>` : ""}</div>` +
       conceptsHtml + knownHtml +
-      `<div id="plantext">${esc(data.reading_plan)}</div>`;
+      `<div id="plantext" class="${data.reading_plan_html ? "md" : ""}">${data.reading_plan_html || esc(data.reading_plan)}</div>`;
   } else { $("plan").style.display = "none"; }
   if (!data.results.length){
     el.innerHTML = `<div class="empty">No matches yet. ${data.chunks_searched===0 ?
@@ -310,6 +319,7 @@ async function doSearch(){
   history.replaceState(null, "", "?q=" + encodeURIComponent(q));  // deep-linkable
   $("go").disabled = true;
   $("meta").textContent = "searching…";
+  if ($("llm").checked) startProg();
   try{
     const url = `/api/search?q=${encodeURIComponent(q)}&k=12` +
       ($("llm").checked ? "&llm=1" : "") + (window.__refresh ? "&refresh=1" : "");
@@ -323,7 +333,30 @@ async function doSearch(){
     render(data, q);
     $("rerunrow").style.display = data.cached ? "block" : "none";
   }catch(e){ $("meta").textContent = "search failed: " + e; }
-  finally{ $("go").disabled = false; }
+  finally{ $("go").disabled = false; stopProg(); }
+}
+
+// live progress while the agentic plan builds: stage + elapsed, polled from
+// /api/plan_status (the build itself is one blocking request)
+let _progTimer = null;
+async function startProg(){
+  const el = $("planprog");
+  el.style.display = "block";
+  const tick = async () => {
+    try{
+      const s = await (await fetch("/api/plan_status")).json();
+      el.textContent = s.active ? `AI plan · ${s.stage} · ${s.elapsed_s}s` : "";
+    }catch(e){}
+  };
+  tick();
+  _progTimer = setInterval(tick, 700);
+}
+function stopProg(){
+  if (_progTimer) clearInterval(_progTimer);
+  _progTimer = null;
+  const el = $("planprog");
+  el.style.display = "none";
+  el.textContent = "";
 }
 
 $("stopsync").onclick = async () => {

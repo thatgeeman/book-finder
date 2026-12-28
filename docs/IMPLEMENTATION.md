@@ -325,6 +325,8 @@ without the LLM. To use Ollama, set `base_url` to
 | `/` | GET | Single-page UI (vanilla JS, no build step) |
 | `/docs` | GET | This document, rendered |
 | `/api/search?q=…&k=12&llm=1` | GET | Chapter-level search |
+| `/api/plan_status` | GET | Live agentic-plan progress (stage + elapsed) |
+| `/api/history/remove` | POST | Delete one stored history item by id |
 | `/api/status` | GET | Index stats, pending diff, ingestion state, LLM availability |
 | `/api/config` | GET, POST | Read effective settings; validate and persist updates to config.yaml |
 | `/api/config/test-llm` | POST | Send a real chat completion with given/saved llm settings; returns status, latency, reply, or error body |

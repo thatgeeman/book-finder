@@ -206,6 +206,18 @@ MERMAID_SNIPPET = """
 """
 
 
+def _md_html(text: str) -> str:
+    """Render a model-generated Markdown plan for display (same renderer as
+    the docs pages). Raw HTML in the model output is escaped first, so a plan
+    can never inject markup — only Markdown formatting survives."""
+    import html as _html
+    import markdown
+
+    return markdown.markdown(
+        _html.escape(text or "", quote=False),
+        extensions=["tables", "fenced_code"])
+
+
 def _render_doc(name: str) -> str:
     """Render docs/<name> thematically; /docs shows IMPLEMENTATION.md."""
     docs_dir = (PROJECT_ROOT / "docs").resolve()
@@ -325,8 +337,8 @@ def api_search(q: str = Query(..., min_length=1), k: int = Query(12, ge=1, le=50
 
     if llm and out.get("groups"):
         # repeat query on an unchanged index: reuse the stored plan instead of
-        # re-running the (multi-call) planning pipeline
-        cached_plan = store.find_plan(qn, LLM_MODEL, chunks_now)
+        # re-running the (multi-call) planning pipeline; refresh=1 bypasses it
+        cached_plan = None if refresh else store.find_plan(qn, LLM_MODEL, chunks_now)
         if cached_plan:
             out["reading_plan"] = cached_plan["plan"]
             out["plan_cached"] = True
@@ -347,6 +359,9 @@ def api_search(q: str = Query(..., min_length=1), k: int = Query(12, ge=1, le=50
                 plan = reading_plan(q, out["groups"], chunks_now,
                                     topics=out.get("topics", []))
             out["reading_plan"] = plan
+            out["plan_ms"] = result.get("plan_ms")
+        if out.get("reading_plan"):
+            out["reading_plan_html"] = _md_html(out["reading_plan"])
     return out
 
 
@@ -408,7 +423,10 @@ def diagnostics():
 def plans(page: int = Query(0, ge=0), per_page: int = Query(5, ge=1, le=50),
           tag: str = Query("")):
     """Reading-plan history (stored calls, never re-invokes the model)."""
-    return store.list_plans(page=page, per_page=per_page, tag=tag.strip())
+    d = store.list_plans(page=page, per_page=per_page, tag=tag.strip())
+    for row in d.get("plans", []):
+        row["plan_html"] = _md_html(row.get("plan") or "")
+    return d
 
 
 @app.get("/api/plans/tags")
@@ -421,6 +439,25 @@ def searches(page: int = Query(0, ge=0), per_page: int = Query(5, ge=1, le=50),
              tag: str = Query("")):
     """Search history; repeat queries re-served from here without re-searching."""
     return store.list_searches(page=page, per_page=per_page, tag=tag.strip())
+
+
+@app.get("/api/plan_status")
+def plan_status():
+    """Live progress of the agentic learning-path build (stage + elapsed)."""
+    from .learning_path import get_status
+
+    return get_status()
+
+
+@app.post("/api/history/remove", dependencies=[Depends(require_token)])
+def history_remove(payload: dict = Body(...)):
+    """Delete one stored history item by id (kind: 'search' or 'plan')."""
+    kind = payload.get("kind")
+    if kind not in ("search", "plan") or payload.get("id") is None:
+        raise HTTPException(400, "provide kind ('search' or 'plan') and id")
+    if not store.delete_history_row(kind, int(payload["id"])):
+        raise HTTPException(404, "row not found")
+    return {"removed": True, "kind": kind}
 
 
 @app.post("/api/history/topic/remove", dependencies=[Depends(require_token)])
