@@ -318,8 +318,9 @@ class IngestionJob:
         st["started_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
         try:
             self._run_batches(full)
-            if st["state"] == "running":
-                self._finish_run()
+            # always rebuild derived caches (even after a stop) so search sees
+            # the committed books; _finish_run only flips to "done" if still running
+            self._finish_run()
         except Exception as e:
             st["state"] = "error"
             st["message"] = f"{type(e).__name__}: {e}"
@@ -331,12 +332,24 @@ class IngestionJob:
     def _run_batches(self, full: bool):
         """Keep processing batches until the diff is empty (auto-pickup):
         books added to the library while a sync runs are ingested by the very
-        next batch of the same run, without any manual resync."""
+        next batch of the same run, without any manual resync.
+
+        Terminates on: empty diff, a manual stop, chaining disabled, or a
+        stall (a batch that queued work but completed zero books — the safety
+        net against an uncommitted-book infinite loop)."""
         st = self.status
         st["batch"] = 0
+        stalls = 0
         while True:
+            if self._stop.is_set():
+                st["state"] = "stopped"
+                return
+            done_before = st["done"]
             self._run_one_batch(full if st["batch"] == 0 else False)
             st["batch"] += 1
+            if self._stop.is_set():
+                st["state"] = "stopped"
+                return
             if st["state"] != "running":
                 return
             if not config.INGEST_CHAIN:
@@ -344,6 +357,15 @@ class IngestionJob:
             nxt = compute_diff()
             if not nxt["new"] and not nxt["changed"]:
                 return
+            # work is queued but the batch finished nothing -> stalling
+            if st["done"] == done_before:
+                stalls += 1
+                if stalls >= 3:
+                    st["state"] = "stopped"
+                    st["message"] = "chain stalled (batch made no progress); stopping"
+                    return
+            else:
+                stalls = 0
 
     def _run_one_batch(self, full: bool):
         st = self.status

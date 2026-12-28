@@ -296,6 +296,7 @@ $("results").addEventListener("click", e => {
 async function doSearch(){
   const q = $("q").value.trim();
   if (!q) return;
+  history.replaceState(null, "", "?q=" + encodeURIComponent(q));  // deep-linkable
   $("go").disabled = true;
   $("meta").textContent = "searching…";
   try{
@@ -367,6 +368,9 @@ $("rebuild").onclick = async () => {
   poll();
 };
 
+// deep link: /?q=<query> runs the search on load (shareable/bookmarkable)
+const _initQ = new URLSearchParams(location.search).get("q");
+if (_initQ){ $("q").value = _initQ; doSearch(); }
 poll();
 </script>
 </body>

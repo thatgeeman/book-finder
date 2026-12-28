@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
@@ -819,19 +820,40 @@ def rows_to_bytes(rows):
     return [r["embedding"] for r in rows]
 
 
+_VEC_MEM: dict = {"mat": None, "meta": None, "count": -1}
+_VEC_LOCK = threading.Lock()
+
+
 def load_vectors() -> tuple[np.ndarray, list[dict]]:
-    """(normalized embedding matrix, parallel chunk metadata). Cached via matrix.npy."""
+    """(normalized embedding matrix, parallel chunk metadata).
+
+    Three tiers, fastest first:
+    1. In-memory matrix — valid whenever the index size is unchanged, which
+       is the common case. Avoids re-reading the ~70 MB matrix on every
+       search (the old code reloaded it whenever the on-disk npz went stale,
+       which happens on every ingest commit).
+    2. On-disk ``vectors.npz`` — used after a restart or when it is still in
+       sync with the database.
+    3. Full rebuild from SQLite — only when the npz is missing or stale.
+    """
+    with _VEC_LOCK:
+        if _VEC_MEM["mat"] is not None and _VEC_MEM["count"] == chunk_count():
+            return _VEC_MEM["mat"], _VEC_MEM["meta"]
+    mat, meta_rows = _load_vectors_from_disk_or_db()
+    with _VEC_LOCK:
+        _VEC_MEM["mat"] = mat
+        _VEC_MEM["meta"] = meta_rows
+        _VEC_MEM["count"] = len(meta_rows)
+    return mat, meta_rows
+
+
+def _load_vectors_from_disk_or_db() -> tuple[np.ndarray, list[dict]]:
     if MATRIX_PATH.exists():
         try:
             data = np.load(MATRIX_PATH, allow_pickle=False)
             mat = data["mat"]
             meta_rows = json.loads(data["meta"].tobytes().decode())
-            with connect() as conn:
-                count = conn.execute(
-                    """SELECT COUNT(*) c FROM chunks c JOIN books b ON b.id=c.book_id
-                       WHERE b.status IN ('indexed','missing')"""
-                ).fetchone()["c"]
-            if count == len(meta_rows):
+            if chunk_count() == len(meta_rows):
                 return mat, meta_rows
         except Exception:
             pass
@@ -856,6 +878,10 @@ def save_vector_cache(mat: np.ndarray, meta_rows: list[dict]):
 def rebuild_vector_cache():
     mat, meta = _load_matrix_from_db()
     save_vector_cache(mat, meta)
+    # invalidate the in-memory copy so the next search picks up the fresh npz
+    with _VEC_LOCK:
+        _VEC_MEM["mat"] = None
+        _VEC_MEM["count"] = -1
 
 
 def vector_cache_age() -> float | None:
