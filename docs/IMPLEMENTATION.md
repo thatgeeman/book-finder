@@ -60,9 +60,12 @@ committed independently, so the app stays searchable during indexing and one
 corrupt file cannot abort the run. Errors are collected (capped at 50) and the
 book is marked with `status='error'`.
 
-Work is a pipeline rather than strictly book-at-a-time: `ingest.workers`
-(default 2) extraction **processes** parse books in parallel while the single
-owner thread embeds and commits finished books as they arrive. Processes are
+Work is a pipeline rather than strictly book-at-a-time: a **dispatcher
+thread** keeps `ingest.workers` extraction **processes** saturated, refilling
+on every completion immediately into a backpressure-capped bounded queue
+(2x workers buffered results), while the single owner thread streams those
+results and embeds serially — so neither the extractor pool nor the embedder
+ever waits on the other phase. Processes are
 used, not threads, because text cleaning is CPU-bound Python and threads would
 not parallelize it; the process pool is bounded to `workers` books in flight,
 so memory stays flat regardless of library size. All database writes happen on

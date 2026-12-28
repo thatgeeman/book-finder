@@ -81,6 +81,9 @@ to **Done** as they land; keep this file current with the code.
 - [ ] Downweight boilerplate chapters (table of contents, index, glossary,
       copyright, contributing) that currently win relevance on short queries
 
+- [x] Continuous dispatch pipeline: dispatcher thread keeps extraction pool
+      saturated (bounded result queue with backpressure) while the owner
+      embeds serially — no idle extraction during long embeds
 - [x] Auto-pickup: chained batches until diff empty (`ingest.chain`) +
       idle watcher (`ingest.watch_seconds`, default 300, never after a
       manual stop; settings-editable)

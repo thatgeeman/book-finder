@@ -395,41 +395,72 @@ class IngestionJob:
                     handle_error(rel, path, e)
                 st["done"] += 1
         else:
-            # parallel path: bounded in-flight window, owner consumes as
-            # extractions finish (priority order, not alphabetical)
-            with cf.ProcessPoolExecutor(max_workers=workers, mp_context=_MP_CONTEXT) as pool:
-                inflight: dict[cf.Future, str] = {}
+            # parallel path: a dispatcher thread keeps the process pool
+            # saturated (refills on every completion immediately, bounded
+            # by a backpressure-capped result queue), while the owner
+            # thread streams results and embeds serially without ever
+            # blocking dispatch — extraction no longer idles during embeds.
+            import queue as qu
 
-                def submit_next() -> bool:
-                    if self._stop.is_set():
-                        return False
-                    rel = picker.pop()
-                    if rel is None:
-                        return False
-                    inflight[pool.submit(_extract_worker, rel)] = rel
-                    return True
+            result_q: qu.Queue = qu.Queue(maxsize=workers * 2)
+            dispatch_done = threading.Event()
 
-                for _ in range(workers):
-                    submit_next()
-                while inflight:
+            def dispatcher() -> None:
+                with cf.ProcessPoolExecutor(max_workers=workers, mp_context=_MP_CONTEXT) as pool:
+                    inflight: dict[cf.Future, str] = {}
+
+                    def maybe_submit() -> bool:
+                        rel = picker.pop()
+                        if rel is None:
+                            return False
+                        inflight[pool.submit(_extract_worker, rel)] = rel
+                        return True
+
+                    try:
+                        for _ in range(workers):
+                            if not maybe_submit():
+                                break
+                        while inflight:
+                            if self._stop.is_set():
+                                pool.shutdown(wait=False, cancel_futures=True)
+                                inflight.clear()
+                                break
+                            st["current"] = sorted(inflight.values())
+                            done, _ = cf.wait(
+                                inflight, return_when=cf.FIRST_COMPLETED, timeout=0.5)
+                            for fut in done:
+                                rel = inflight.pop(fut)
+                                result_q.put((rel, fut))  # blocks at backpressure cap
+                                while len(inflight) < workers and maybe_submit():
+                                    pass
+                    finally:
+                        dispatch_done.set()
+
+            dispatch_thread = threading.Thread(target=dispatcher, daemon=True)
+            dispatch_thread.start()
+
+            # owner: stream completed extractions into embed+store
+            try:
+                while True:
                     if self._stop.is_set():
-                        pool.shutdown(wait=False, cancel_futures=True)
-                        inflight.clear()
                         st["state"] = "stopped"
                         break
-                    st["current"] = sorted(inflight.values())
-                    done, _ = cf.wait(inflight, return_when=cf.FIRST_COMPLETED, timeout=0.5)
-                    for fut in done:
-                        rel = inflight.pop(fut)
-                        submit_next()
-                        path = BOOKS_DIR / rel
-                        try:
-                            rel_, mtime, size, _fmt, book = fut.result()
-                            _embed_and_store(rel_, mtime, size, book)
-                            st["ok"] += 1
-                        except Exception as e:
-                            handle_error(rel, path, e)
-                        st["done"] += 1
+                    if dispatch_done.is_set() and result_q.empty():
+                        break
+                    try:
+                        rel, fut = result_q.get(timeout=0.5)
+                    except qu.Empty:
+                        continue
+                    path = BOOKS_DIR / rel
+                    try:
+                        rel_, mtime, size, _fmt, book = fut.result()
+                        _embed_and_store(rel_, mtime, size, book)
+                        st["ok"] += 1
+                    except Exception as e:
+                        handle_error(rel, path, e)
+                    st["done"] += 1
+            finally:
+                dispatch_thread.join(timeout=5)
 
             # per-batch cleanup only; heavy caches rebuild once at run end
             if st["state"] == "running":
