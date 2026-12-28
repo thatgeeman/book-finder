@@ -34,7 +34,13 @@
   .opts { display: flex; gap: 14px; align-items: center; color: var(--dim);
           font-size: 13px; margin: 6px 2px 18px; }
   .opts label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
-  .meta { color: var(--dim); font-size: 12px; margin: 4px 2px 16px; min-height: 16px; }
+  .meta { color: var(--dim); font-size: 12px; margin: 4px 2px 8px; min-height: 16px; }
+  .topicsrow { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 2px 14px; }
+  .topicsrow .tchip { font-size: 11px; background: #16324a; color: #8fc1ff;
+      border-radius: 10px; padding: 1px 8px; display: inline-flex; align-items: center; gap: 4px; }
+  .topicsrow .tchip .x { visibility: hidden; cursor: pointer; color: #ffb3b3; font-weight: 700; }
+  .topicsrow .tchip:hover .x { visibility: visible; }
+  .topicsrow .tchip .x:hover { color: #ff6b6b; }
   #plan { background: var(--panel); border: 1px solid var(--accent2); border-radius: 10px;
           padding: 14px 18px; margin-bottom: 18px; font-size: 14px; white-space: pre-wrap; }
   #plan h2 { font-size: 14px; color: var(--accent2); margin: 2px 0 8px; }
@@ -118,6 +124,7 @@
     <label><input type="checkbox" id="llm"> AI reading plan <span id="llmstate"></span></label>
   </div>
   <div class="meta" id="meta"></div>
+  <div class="topicsrow" id="topicsrow"></div>
   <div id="plan" style="display:none"></div>
   <div id="results"></div>
 </div>
@@ -196,6 +203,22 @@ function updateProgress(st){
 async function poll(){
   const st = await refreshStatus();
   if (st && st.state === "running") pollTimer = setTimeout(poll, 800);
+}
+
+let LASTQ = "", LASTK = 12, LASTTOPICS = [];
+function renderTopics(){
+  $("topicsrow").innerHTML = LASTTOPICS.map(t =>
+    `<span class="tchip" title="remove tag">${esc(t)}<span class="x"
+      onclick="removeSearchTag('${t.replace(/'/g,"\\'")}')">×</span></span>`).join("");
+}
+async function removeSearchTag(t){
+  const res = await fetch("/api/history/topic/remove", {method: "POST",
+    headers: {"Content-Type": "application/json", "X-Book-Finder-Token": TOKEN},
+    body: JSON.stringify({kind: "search", query: LASTQ, k: LASTK, topic: t})});
+  if (!res.ok) return;
+  const d = await res.json();
+  LASTTOPICS = d.topics || LASTTOPICS.filter(x => x !== t);
+  renderTopics();
 }
 
 function render(data, q){
@@ -277,6 +300,8 @@ async function doSearch(){
     $("meta").textContent = `${data.chunks_searched.toLocaleString()} chunks searched in ${data.ms} ms` +
       (data.cached ? " (stored result)" : "") +
       (data.results.length ? ` · top ${data.results.length} chapters` : "");
+    LASTQ = q; LASTK = 12; LASTTOPICS = data.topics || [];
+    renderTopics();
     render(data, q);
   }catch(e){ $("meta").textContent = "search failed: " + e; }
   finally{ $("go").disabled = false; }

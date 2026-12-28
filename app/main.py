@@ -365,6 +365,31 @@ def searches(page: int = Query(0, ge=0), per_page: int = Query(5, ge=1, le=50),
     return store.list_searches(page=page, per_page=per_page, tag=tag.strip())
 
 
+@app.post("/api/history/topic/remove", dependencies=[Depends(require_token)])
+def history_topic_remove(payload: dict = Body(...)):
+    """Remove a thematic tag: from one stored row, from one search by its
+    query key, or from every stored row when `everywhere` is set."""
+    topic = str(payload.get("topic", "")).strip()
+    if not topic:
+        raise HTTPException(400, "topic is required")
+    if payload.get("everywhere"):
+        rows = store.remove_topic_everywhere(topic)
+        return {"removed_everywhere": topic, "rows_touched": rows}
+    kind = payload.get("kind")
+    topic_out: list[str] | None
+    if kind == "search" and payload.get("query"):
+        topic_out = store.remove_search_topic_by_key(
+            store.normalize_query(str(payload["query"])), int(payload.get("k", 12)), topic)
+    elif kind in ("search", "plan") and payload.get("id") is not None:
+        topic_out = store.remove_row_topic(
+            "searches" if kind == "search" else "plans", int(payload["id"]), topic)
+    else:
+        raise HTTPException(400, "provide (everywhere), (kind+query), or (kind+id)")
+    if topic_out is None:
+        raise HTTPException(404, "row not found")
+    return {"removed": topic, "topics": topic_out}
+
+
 @app.get("/history")
 def history_page():
     return _serve_with_token("history.html")

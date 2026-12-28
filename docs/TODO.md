@@ -34,6 +34,10 @@ to **Done** as they land; keep this file current with the code.
 - [x] `/library`: ingested documents with idf-damped topic tags (NLTK
       stopwords) + startup backfill; pending queue from the diff
 - [x] NLTK for stopword lexicon/token processing (regex fallback offline)
+- [x] Tag removal everywhere: hover-× on history card chips (row level),
+      cloud chips (strip from all rows), live-search chips (remove by query
+      key); `/api/history/topic/remove`; history refreshes on tab focus so
+      clouds never go stale
 - [x] Thematic query topics: tag cloud grounded in a library-built vocabulary
       (idf book tags + title/chapter phrases, corpus-generic words dropped),
       fallback to best-result book's tags; stored per query, clickable filters

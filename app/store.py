@@ -282,7 +282,8 @@ def upsert_search(query: str, k: int, ms: int, chunks_searched: int, out: dict,
             (
                 _dt.datetime.now(_dt.timezone.utc).isoformat(), query,
                 normalize_query(query), k, ms, chunks_searched,
-                json.dumps({"results": out.get("results", []), "groups": out.get("groups", [])},
+                json.dumps({"results": out.get("results", []), "groups": out.get("groups", []),
+                            "topics": topics or []},
                            ensure_ascii=False),
                 json.dumps(topics or []),
             ),
@@ -293,16 +294,60 @@ def find_search(query_norm: str, k: int, chunks_count: int) -> dict | None:
     """Stored result iff it was computed against the same index size."""
     with connect() as conn:
         row = conn.execute(
-            """SELECT ms, results FROM searches
+            """SELECT ms, results, topics FROM searches
                WHERE query_norm=? AND k=? AND chunks_searched=?""",
             (query_norm, k, chunks_count),
         ).fetchone()
     if not row:
         return None
     data = json.loads(row["results"])
+    data.setdefault("topics", _row_topics(row))
     data["cached"] = True
     data["ms"] = row["ms"]
     return data
+
+
+def _row_topics(row) -> list[str]:
+    try:
+        return json.loads(row["topics"]) if row["topics"] else []
+    except ValueError:
+        return []
+
+
+def remove_row_topic(table: str, row_id: int, topic: str) -> list[str] | None:
+    assert table in ("searches", "plans")
+    with connect() as conn:
+        row = conn.execute(f"SELECT topics FROM {table} WHERE id=?", (row_id,)).fetchone()
+        if not row:
+            return None
+        topics = [t for t in _row_topics(row) if t != topic]
+        conn.execute(f"UPDATE {table} SET topics=? WHERE id=?",
+                     (json.dumps(topics), row_id))
+        return topics
+
+
+def remove_search_topic_by_key(query_norm: str, k: int, topic: str) -> list[str] | None:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT id FROM searches WHERE query_norm=? AND k=?",
+            (query_norm, k)).fetchone()
+    return remove_row_topic("searches", row["id"], topic) if row else None
+
+
+def remove_topic_everywhere(topic: str) -> int:
+    """Strip one topic from every stored search and plan. Returns rows touched."""
+    changed = 0
+    for table in ("searches", "plans"):
+        with connect() as conn:
+            rows = conn.execute(
+                f"SELECT id, topics FROM {table} WHERE topics LIKE ?",
+                (f'%"{topic}"%',)).fetchall()
+            for r in rows:
+                topics = [t for t in _row_topics(r) if t != topic]
+                conn.execute(f"UPDATE {table} SET topics=? WHERE id=?",
+                             (json.dumps(topics), r["id"]))
+                changed += 1
+    return changed
 
 
 def list_searches(page: int = 0, per_page: int = 5, tag: str = "") -> dict:
