@@ -15,6 +15,9 @@ Local webapp: semantic chapter-level search over a Google-Drive-synced book libr
 - `app/config.py` — settings pipeline: built-in defaults < `config.yaml` (gitignored,
   template: `config.example.yaml`) < environment variables. `RAG_DIR` defaults to
   `$BOOKS_DIR/.rag` (inside the library on purpose — it syncs to other devices).
+  `app/settings.py` adds validated read/write from the `/settings` UI
+  (round-trip YAML, hot-apply `llm.*`, others become restart-required).
+  The llm api_key is never returned by the API. 
   Never hardcode user-specific paths anywhere; keep the repo publishable.
 - `app/extractor.py` — PDF (PyMuPDF TOC, page-window fallback) and EPUB (heading
   splits) into chapter-level chunks with page ranges.

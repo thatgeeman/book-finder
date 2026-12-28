@@ -1,0 +1,159 @@
+"""Runtime-editable settings: read the effective config for the UI, validate
+updates, persist them to config.yaml (round-trip so comments survive), and
+hot-apply what can be applied without a restart (llm.*). Everything else is
+reported back as restart-required."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from . import config
+
+EDITABLE_TOP = {"books_dir", "rag_dir", "embedding_model", "host", "port", "allow_remote", "llm"}
+EDITABLE_LLM = {"base_url", "api_key", "model"}
+PLACEHOLDER_KEY = "not-needed"
+
+
+def current_for_api() -> dict:
+    key = config.LLM_API_KEY
+    return {
+        "config_path": str(config.CONFIG_PATH),
+        "values": {
+            "books_dir": str(config.BOOKS_DIR),
+            "rag_dir": config._CFG.get("rag_dir") or "",
+            "rag_dir_effective": str(config.RAG_DIR),
+            "embedding_model": config.EMBEDDING_MODEL,
+            "host": config.HOST,
+            "port": config.PORT,
+            "allow_remote": config.ALLOW_REMOTE,
+            "llm": {
+                "base_url": config.LLM_BASE_URL,
+                "model": config.LLM_MODEL,
+                # the key itself is never returned to the browser
+                "api_key_set": bool(key),
+                "api_key_hint": ("…" + key[-4:]) if key else "",
+            },
+        },
+    }
+
+
+def _validate(updates: dict) -> dict:
+    unknown = set(updates) - EDITABLE_TOP
+    if unknown:
+        raise ValueError(f"unknown fields: {sorted(unknown)}")
+    out: dict = {}
+
+    if "books_dir" in updates:
+        v = Path(str(updates["books_dir"])).expanduser()
+        if not v.is_dir():
+            raise ValueError(f"books_dir is not an existing directory: {updates['books_dir']}")
+        out["books_dir"] = str(updates["books_dir"])
+    if "rag_dir" in updates:
+        v = updates["rag_dir"]
+        if v in ("", None):
+            out["rag_dir"] = None
+        else:
+            out["rag_dir"] = str(v)
+    if "embedding_model" in updates:
+        v = str(updates["embedding_model"]).strip()
+        if not v:
+            raise ValueError("embedding_model must not be empty")
+        out["embedding_model"] = v
+    if "host" in updates:
+        v = str(updates["host"]).strip()
+        if not v:
+            raise ValueError("host must not be empty")
+        out["host"] = v
+    if "port" in updates:
+        try:
+            v = int(updates["port"])
+        except (TypeError, ValueError):
+            raise ValueError("port must be a number")
+        if not 1 <= v <= 65535:
+            raise ValueError("port must be between 1 and 65535")
+        out["port"] = v
+    if "allow_remote" in updates:
+        v = updates["allow_remote"]
+        if not isinstance(v, bool):
+            raise ValueError("allow_remote must be true or false")
+        out["allow_remote"] = v
+    if "llm" in updates:
+        sub = updates["llm"]
+        if not isinstance(sub, dict):
+            raise ValueError("llm must be an object")
+        unknown_sub = set(sub) - EDITABLE_LLM
+        if unknown_sub:
+            raise ValueError(f"unknown llm fields: {sorted(unknown_sub)}")
+        llm: dict = {}
+        if "base_url" in sub:
+            v = str(sub["base_url"]).strip().rstrip("/")
+            if not v.startswith(("http://", "https://")):
+                raise ValueError("llm.base_url must start with http:// or https://")
+            llm["base_url"] = v
+        if "model" in sub:
+            v = str(sub["model"]).strip()
+            if not v:
+                raise ValueError("llm.model must not be empty")
+            llm["model"] = v
+        if "api_key" in sub:  # explicit empty string clears the key
+            llm["api_key"] = str(sub["api_key"])
+        out["llm"] = llm
+    return out
+
+
+def save_updates(updates: dict) -> dict:
+    from ruamel.yaml import YAML
+
+    values = _validate(updates)
+
+    yaml = YAML()
+    try:
+        with config.CONFIG_PATH.open(encoding="utf-8") as fh:
+            data = yaml.load(fh) or {}
+    except OSError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+
+    for key, val in values.items():
+        if key == "llm":
+            sub = data.get("llm")
+            if not isinstance(sub, dict):
+                sub = {}
+            sub.update(val)
+            data["llm"] = sub
+        else:
+            data[key] = val
+    with config.CONFIG_PATH.open("w", encoding="utf-8") as fh:
+        yaml.dump(data, fh)
+
+    # Recompute effective settings from the file we just wrote.
+    watched = ["BOOKS_DIR", "RAG_DIR", "DB_PATH", "MATRIX_PATH", "EMBEDDING_MODEL",
+               "HOST", "PORT", "ALLOW_REMOTE"]
+    old = {name: getattr(config, name) for name in watched}
+    old_llm = (config.LLM_BASE_URL, config.LLM_API_KEY, config.LLM_MODEL)
+
+    config._CFG = config._resolve()
+    config.BOOKS_DIR = Path(config._CFG["books_dir"]).expanduser().resolve()
+    config.RAG_DIR = (
+        Path(config._CFG["rag_dir"]).expanduser().resolve()
+        if config._CFG.get("rag_dir")
+        else config.BOOKS_DIR / ".rag"
+    )
+    config.DB_PATH = config.RAG_DIR / "books.db"
+    config.MATRIX_PATH = config.RAG_DIR / "vectors.npz"
+    config.EMBEDDING_MODEL = config._CFG["embedding_model"]
+    config.HOST = config._CFG["host"]
+    config.PORT = int(config._CFG["port"])
+    config.ALLOW_REMOTE = bool(config._CFG["allow_remote"])
+    config.LLM_BASE_URL = config._CFG["llm"]["base_url"]
+    config.LLM_API_KEY = config._CFG["llm"]["api_key"]
+    config.LLM_MODEL = config._CFG["llm"]["model"]
+
+    restart = [n for n in watched if getattr(config, n) != old[n]]
+    applied = []
+    if (config.LLM_BASE_URL, config.LLM_API_KEY, config.LLM_MODEL) != old_llm:
+        from . import llm
+
+        llm.reset_client()
+        applied.append("llm")
+    return {"applied": applied, "restart_required": restart}

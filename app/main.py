@@ -5,7 +5,7 @@ import secrets
 import subprocess
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -15,12 +15,12 @@ from .config import (
     BOOKS_DIR,
     EMBEDDING_MODEL,
     HOST,
-    LLM_BASE_URL,
-    LLM_MODEL,
     LOOPBACK_HOSTS,
     PROJECT_ROOT,
     RAG_DIR,
 )
+from . import config as _config
+from . import settings as app_settings
 from .ingest import JOB, compute_diff
 from .llm import llm_available, reading_plan
 from .search import search
@@ -64,11 +64,34 @@ def startup():
     store.init_db()
 
 
-@app.get("/")
-def index():
-    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+def _serve_with_token(filename: str) -> HTMLResponse:
+    html = (STATIC_DIR / filename).read_text(encoding="utf-8")
     token_meta = f'<meta name="bf-token" content="{TOKEN}">'
     return HTMLResponse(html.replace("</head>", f"{token_meta}</head>"))
+
+
+@app.get("/")
+def index():
+    return _serve_with_token("index.html")
+
+
+@app.get("/settings")
+def settings_page():
+    return _serve_with_token("settings.html")
+
+
+@app.get("/api/config")
+def get_config():
+    return app_settings.current_for_api()
+
+
+@app.post("/api/config", dependencies=[Depends(require_token)])
+def post_config(payload: dict = Body(...)):
+    try:
+        result = app_settings.save_updates(payload)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return {"saved": True, "config": app_settings.current_for_api(), **result}
 
 
 DOCS_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8">
@@ -140,7 +163,7 @@ def status():
         "pending": {"new": len(diff["new"]), "changed": len(diff["changed"]), "removed": len(diff["removed"])},
         "ingestion": JOB.status,
         "llm": {"available": llm["available"], "error": llm["error"],
-                "base_url": LLM_BASE_URL, "model": LLM_MODEL},
+                "base_url": _config.LLM_BASE_URL, "model": _config.LLM_MODEL},
     }
 
 

@@ -45,7 +45,12 @@ to library size; subsequent syncs are incremental.
 ## Configuration
 
 All settings live in `config.yaml` (gitignored; see
-[`config.example.yaml`](config.example.yaml) for the documented template):
+[`config.example.yaml`](config.example.yaml) for the documented template).
+You can edit that file directly, or use **/settings** in the app: it shows the
+effective values, saves back to `config.yaml` preserving comments, applies
+`llm.*` changes instantly, and tells you when a restart is needed. The API key
+is write/replace/clear only; the UI never shows more than its last 4
+characters.
 
 | Key | Default | Description |
 |---|---|---|

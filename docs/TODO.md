@@ -28,6 +28,9 @@ to **Done** as they land; keep this file current with the code.
 
 ## Done
 
+- [x] Settings UI at `/settings`: edit config (incl. llm endpoint/model/key,
+  key masked to last 4), saved to `config.yaml` with comments preserved,
+  `llm.*` hot-applied, others flagged as restart-required
 - [x] Reading plans generalized to any OpenAI-compatible endpoint (was
       Ollama-only); system prompt in `prompts/reading_plan.system.txt`, JSONL
       call log at `<rag_dir>/logs/reading_plans.jsonl`

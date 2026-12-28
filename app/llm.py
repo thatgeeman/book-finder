@@ -12,7 +12,8 @@ import json
 import time
 from datetime import datetime, timezone
 
-from .config import LLM_API_KEY, LLM_BASE_URL, LLM_MODEL, PROJECT_ROOT, RAG_DIR
+from . import config
+from .config import PROJECT_ROOT, RAG_DIR
 
 PROMPT_PATH = PROJECT_ROOT / "prompts" / "reading_plan.system.txt"
 LOG_PATH = RAG_DIR / "logs" / "reading_plans.jsonl"
@@ -35,11 +36,19 @@ def _get_client():
 
         # Some local servers ignore the key entirely, but the SDK requires one.
         _client = OpenAI(
-            base_url=LLM_BASE_URL,
-            api_key=LLM_API_KEY or "not-needed",
+            base_url=config.LLM_BASE_URL,
+            api_key=config.LLM_API_KEY or "not-needed",
             timeout=90.0,
         )
     return _client
+
+
+def reset_client() -> None:
+    """Drop the cached client and availability probe (called after a
+    settings change so new llm.* values hot-apply without a restart)."""
+    global _client
+    _client = None
+    _cache["at"] = 0.0
 
 
 def load_system_prompt() -> str:
@@ -56,7 +65,7 @@ def llm_available() -> dict:
     servers (Ollama, LM Studio, ...) are probed with the placeholder key."""
     if time.time() - _cache["at"] < 30:
         return _cache
-    if not LLM_API_KEY and not any(h in LLM_BASE_URL for h in ("localhost", "127.0.0.1", "::1")):
+    if not config.LLM_API_KEY and not any(h in config.LLM_BASE_URL for h in ("localhost", "127.0.0.1", "::1")):
         _cache.update(available=False, error="no api_key configured", at=time.time())
         return _cache
     try:
@@ -102,8 +111,8 @@ def reading_plan(query: str, results: list[dict]) -> str | None:
     ]
     entry = {
         "ts": datetime.now(timezone.utc).isoformat(),
-        "base_url": LLM_BASE_URL,
-        "model": LLM_MODEL,
+        "base_url": config.LLM_BASE_URL,
+        "model": config.LLM_MODEL,
         "query": query,
         "num_refs": min(len(results), 12),
         "user_message": user,
@@ -111,7 +120,7 @@ def reading_plan(query: str, results: list[dict]) -> str | None:
     t0 = time.time()
     try:
         resp = _get_client().chat.completions.create(
-            model=LLM_MODEL,
+            model=config.LLM_MODEL,
             messages=messages,
             temperature=0.2,
             max_tokens=900,

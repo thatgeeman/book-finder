@@ -170,6 +170,7 @@ without the LLM. To use Ollama, set `base_url` to
 | `/docs` | GET | This document, rendered |
 | `/api/search?q=…&k=12&llm=1` | GET | Chapter-level search |
 | `/api/status` | GET | Index stats, pending diff, ingestion state, LLM availability |
+| `/api/config` | GET, POST | Read effective settings; validate and persist updates to config.yaml |
 | `/api/ingest?full=1` | POST | Start incremental (default) or full re-index; 409 if running |
 | `/api/ingest/status` | GET | Live progress (`state`, `done/total`, `current`, `errors`) |
 | `/api/reveal?path=…` | POST | Reveal in the file manager |
@@ -203,6 +204,15 @@ and uses no inline event handlers; NumPy caches are loaded with
 the PDF and EPUB native libraries, so keep dependencies updated.
 
 ## Configuration
+
+`config.yaml` can also be edited from the app's `/settings` page, backed by
+`GET/POST /api/config`. The POST route validates each field, writes the file
+with a round-trip YAML parser so comments and layout survive, then recomputes
+effective settings. `llm.*` changes hot-apply (the API client and the
+availability probe are reset); changes to paths, embedding model, host or port
+are reported back as `restart_required` and the UI tells the user to relaunch.
+The API key is never returned by the API (only a set flag and a 4-character
+hint), and clearing it requires an explicit empty value.
 
 Resolution order, later wins: built-in defaults, then `config.yaml`
 (gitignored, created from `config.example.yaml` on first run), then
@@ -240,6 +250,7 @@ app/
   llm.py        optional reading plan via OpenAI-compatible endpoints
 prompts/reading_plan.system.txt   editable plan system prompt
   main.py       FastAPI routes, security middleware
+  settings.py   settings read/write, validation, hot-apply
   static/       single-page UI
 tests/smoke_test.py   end-to-end fixture test
 docs/IMPLEMENTATION.md  this file

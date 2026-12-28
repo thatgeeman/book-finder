@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>book-finder — settings</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel2: #1e222b; --border: #2a2f3a;
+    --text: #e6e8ee; --dim: #9aa3b2; --accent: #6ea8fe; --accent2: #4cc38a;
+    --warn: #f0b429; --err: #e5534b;
+  }
+  * { box-sizing: border-box; }
+  body { max-width: 720px; margin: 0 auto; padding: 28px 20px 80px; background: var(--bg);
+         color: var(--text); font: 15px/1.6 -apple-system, "SF Pro Text", "Segoe UI", sans-serif; }
+  a { color: var(--accent); text-decoration: none; }
+  h1 { font-size: 21px; margin-bottom: 0; }
+  h2 { font-size: 15px; margin: 28px 0 10px; color: var(--accent); }
+  .sub { color: var(--dim); font-size: 13px; word-break: break-all; }
+  label { display: block; margin: 12px 0 4px; font-size: 13px; color: var(--dim); }
+  input[type=text], input[type=password], input[type=number] {
+    width: 100%; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; padding: 9px 12px; font-size: 14px; color: var(--text); outline: none; }
+  input:focus { border-color: var(--accent); }
+  input[type=checkbox] { transform: scale(1.2); margin-right: 6px; }
+  .checkline { display: flex; align-items: center; margin: 12px 0; font-size: 14px; }
+  .hint { font-size: 12px; color: var(--dim); margin-top: 3px; }
+  .row { display: flex; gap: 14px; } .row > div { flex: 1; }
+  button { background: var(--accent); border: none; color: #0b1220; font-weight: 600;
+           border-radius: 8px; padding: 10px 22px; font-size: 15px; cursor: pointer; }
+  button:disabled { opacity: .5; }
+  #msg { margin-top: 14px; font-size: 14px; min-height: 20px; }
+  .ok { color: var(--accent2); } .fail { color: var(--err); }
+  #restart { display: none; margin-top: 16px; background: #3a2f10; border: 1px solid var(--warn);
+             color: var(--warn); border-radius: 10px; padding: 12px 16px; font-size: 13.5px; }
+</style>
+</head>
+<body>
+  <h1><a href="/">book-finder</a> settings</h1>
+  <div class="sub" id="cfgpath"></div>
+
+  <h2>Library</h2>
+  <label>books_dir</label>
+  <input id="books_dir" type="text" spellcheck="false">
+  <div class="hint">Root folder scanned recursively for PDF and EPUB files.</div>
+  <label>rag_dir (empty = <span id="ragdefault"></span>)</label>
+  <input id="rag_dir" type="text" spellcheck="false">
+  <div class="hint">Where the index is stored. Keep it inside the library to sync it across machines.</div>
+  <label>embedding_model</label>
+  <input id="embedding_model" type="text" spellcheck="false">
+  <div class="hint">Changing the model forces a full re-index on the next sync.</div>
+
+  <h2>Server</h2>
+  <div class="row">
+    <div><label>host</label><input id="host" type="text" spellcheck="false"></div>
+    <div><label>port</label><input id="port" type="number"></div>
+  </div>
+  <div class="checkline"><input id="allow_remote" type="checkbox"><span>allow non-loopback binding (no user auth — your risk)</span></div>
+
+  <h2>Reading plans (optional)</h2>
+  <label>llm.base_url</label>
+  <input id="llm_base_url" type="text" spellcheck="false">
+  <div class="hint">Any OpenAI-compatible endpoint. Ollama: http://localhost:11434/v1</div>
+  <label>llm.model</label>
+  <input id="llm_model" type="text" spellcheck="false">
+  <label>llm.api_key</label>
+  <input id="llm_api_key" type="password" spellcheck="false" autocomplete="off">
+  <div class="hint" id="keyhint"></div>
+  <div class="checkline"><input id="clear_key" type="checkbox"><span>remove the stored key on save</span></div>
+
+  <div style="margin-top:26px"><button id="save">Save</button></div>
+  <div id="msg"></div>
+  <div id="restart"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const TOKEN = (document.querySelector('meta[name=bf-token]') || {}).content || "";
+
+async function load(){
+  const d = await (await fetch("/api/config")).json();
+  const v = d.values;
+  $("cfgpath").textContent = "config file: " + d.config_path;
+  $("books_dir").value = v.books_dir;
+  $("rag_dir").value = v.rag_dir;
+  $("ragdefault").textContent = v.rag_dir_effective;
+  $("embedding_model").value = v.embedding_model;
+  $("host").value = v.host;
+  $("port").value = v.port;
+  $("allow_remote").checked = v.allow_remote;
+  $("llm_base_url").value = v.llm.base_url;
+  $("llm_model").value = v.llm.model;
+  $("keyhint").textContent = v.llm.api_key_set
+    ? `Key is set (${v.llm.api_key_hint}). It is never shown again — type to replace, or tick "remove" to clear it.`
+    : "No key set. Paste it here and save; it is only shown as its last 4 characters afterwards.";
+}
+
+$("save").onclick = async () => {
+  $("save").disabled = true;
+  $("msg").textContent = "";
+  const payload = {
+    books_dir: $("books_dir").value.trim(),
+    rag_dir: $("rag_dir").value.trim(),
+    embedding_model: $("embedding_model").value.trim(),
+    host: $("host").value.trim(),
+    port: Number($("port").value),
+    allow_remote: $("allow_remote").checked,
+    llm: {
+      base_url: $("llm_base_url").value.trim(),
+      model: $("llm_model").value.trim(),
+    },
+  };
+  if ($("clear_key").checked) payload.llm.api_key = "";
+  else if ($("llm_api_key").value !== "") payload.llm.api_key = $("llm_api_key").value;
+  try {
+    const r = await fetch("/api/config", {
+      method: "POST",
+      headers: {"Content-Type": "application/json", "X-Book-Finder-Token": TOKEN},
+      body: JSON.stringify(payload),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || r.status);
+    $("msg").innerHTML = `<span class="ok">Saved to config.yaml${d.applied.length ? " — "+d.applied.join(", ")+" applied instantly" : ""}.</span>`;
+    $("llm_api_key").value = "";
+    if (d.restart_required.length){
+      $("restart").style.display = "block";
+      $("restart").innerHTML = `These changes need a restart of the app to take effect: <b>${d.restart_required.join(", ")}</b>. Stop the server and run <code>./run.sh</code> again.`;
+    } else {
+      $("restart").style.display = "none";
+    }
+    $("clear_key").checked = false;
+    const v = d.config.values;
+    $("keyhint").textContent = v.llm.api_key_set
+      ? `Key is set (${v.llm.api_key_hint}).`
+      : "No key set.";
+  } catch(e){
+    $("msg").innerHTML = `<span class="fail">Save failed: ${e.message}</span>`;
+  } finally {
+    $("save").disabled = false;
+  }
+};
+
+load();
+</script>
+</body>
+</html>
