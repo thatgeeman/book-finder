@@ -284,6 +284,8 @@ class IngestionJob:
         far stays in the index, so a later sync resumes incrementally."""
         self._stop.set()
 
+    _WATCH_STATE_OK = {"idle", "done"}
+
     def _run(self, full: bool):
         import datetime
 
@@ -293,119 +295,9 @@ class IngestionJob:
         st["workers"] = config.INGEST_WORKERS
         st["started_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
         try:
-            store.init_db()
-            # model changed -> everything must be re-embedded
-            if store.stored_model() not in (None, EMBEDDING_MODEL):
-                full = True
-                st["message"] = "embedding model changed, full rebuild"
-            store.set_model()
-
-            disk = scan_files()
-            if full:
-                targets = sorted(disk)
-                missing = [p for p in store.known_files() if p not in disk]
-                moved = []
-            else:
-                diff = compute_diff()
-                targets = sorted(set(diff["new"] + diff["changed"]))
-                missing = diff["missing"]
-                moved = diff["moved"]
-            st["total"] = len(targets)
-
-            with store.connect() as conn:
-                for old, new in moved:
-                    store.relocate_book(conn, old, new, disk[new][0], disk[new][1])
-                store.mark_books_missing(conn, missing)
-                # previously missing files that are back unchanged flip back
-                back = [
-                    p for p, (mid, mt, sz, status) in store.known_files().items()
-                    if status == "missing" and p in disk
-                    and abs(disk[p][0] - mt) <= 1e-6 and disk[p][1] == sz
-                ]
-                for p in back:
-                    store.restore_book(conn, p)
-            st["removed"] = 0
-            st["missing"] = len(missing)
-            st["moved"] = len(moved)
-
-            def handle_error(rel: str, path, exc: Exception):
-                st["failed"] += 1
-                st["errors"].append({"book": rel, "error": f"{type(exc).__name__}: {exc}"[:300]})
-                st["errors"] = st["errors"][-50:]
-                try:
-                    fs = path.stat()
-                    with store.connect() as conn:
-                        store.mark_book(conn, rel, fs.st_mtime, fs.st_size,
-                                        path.suffix[1:].lower(), "error",
-                                        f"{type(exc).__name__}: {exc}"[:300])
-                except Exception:
-                    pass
-
-            workers = max(1, st["workers"])
-            picker = _PriorityPicker(targets)
-            if workers == 1 or len(targets) < 2:
-                # serial path: simple and avoids pool startup for tiny runs
-                while True:
-                    if self._stop.is_set():
-                        st["state"] = "stopped"
-                        break
-                    rel = picker.pop()
-                    if rel is None:
-                        break
-                    st["current"] = [rel]
-                    path = BOOKS_DIR / rel
-                    try:
-                        rel_, mtime, size, _fmt, book = _extract_worker(rel)
-                        _embed_and_store(rel_, mtime, size, book)
-                        st["ok"] += 1
-                    except Exception as e:
-                        handle_error(rel, path, e)
-                    st["done"] += 1
-            else:
-                # parallel path: bounded in-flight window, owner consumes as
-                # extractions finish (priority order, not alphabetical)
-                with cf.ProcessPoolExecutor(max_workers=workers, mp_context=_MP_CONTEXT) as pool:
-                    inflight: dict[cf.Future, str] = {}
-
-                    def submit_next() -> bool:
-                        if self._stop.is_set():
-                            return False
-                        rel = picker.pop()
-                        if rel is None:
-                            return False
-                        inflight[pool.submit(_extract_worker, rel)] = rel
-                        return True
-
-                    for _ in range(workers):
-                        submit_next()
-                    while inflight:
-                        if self._stop.is_set():
-                            pool.shutdown(wait=False, cancel_futures=True)
-                            inflight.clear()
-                            st["state"] = "stopped"
-                            break
-                        st["current"] = sorted(inflight.values())
-                        done, _ = cf.wait(inflight, return_when=cf.FIRST_COMPLETED, timeout=0.5)
-                        for fut in done:
-                            rel = inflight.pop(fut)
-                            submit_next()
-                            path = BOOKS_DIR / rel
-                            try:
-                                rel_, mtime, size, _fmt, book = fut.result()
-                                _embed_and_store(rel_, mtime, size, book)
-                                st["ok"] += 1
-                            except Exception as e:
-                                handle_error(rel, path, e)
-                            st["done"] += 1
-
-            store.rebuild_vector_cache()
-            try:
-                store.refresh_tag_corpus()
-                store.refresh_topic_vocabulary()
-            except Exception:
-                pass
+            self._run_batches(full)
             if st["state"] == "running":
-                st["state"] = "done"
+                self._finish_run()
         except Exception as e:
             st["state"] = "error"
             st["message"] = f"{type(e).__name__}: {e}"
@@ -413,6 +305,148 @@ class IngestionJob:
         finally:
             st["current"] = []
             st["finished_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+    def _run_batches(self, full: bool):
+        """Keep processing batches until the diff is empty (auto-pickup):
+        books added to the library while a sync runs are ingested by the very
+        next batch of the same run, without any manual resync."""
+        st = self.status
+        st["batch"] = 0
+        while True:
+            self._run_one_batch(full if st["batch"] == 0 else False)
+            st["batch"] += 1
+            if st["state"] != "running":
+                return
+            if not config.INGEST_CHAIN:
+                return
+            nxt = compute_diff()
+            if not nxt["new"] and not nxt["changed"]:
+                return
+
+    def _run_one_batch(self, full: bool):
+        st = self.status
+
+        store.init_db()
+        # model changed -> everything must be re-embedded
+        if store.stored_model() not in (None, EMBEDDING_MODEL):
+            full = True
+            st["message"] = "embedding model changed, full rebuild"
+        store.set_model()
+
+        disk = scan_files()
+        if full:
+            targets = sorted(disk)
+            missing = [p for p in store.known_files() if p not in disk]
+            moved = []
+        else:
+            diff = compute_diff()
+            targets = sorted(set(diff["new"] + diff["changed"]))
+            missing = diff["missing"]
+            moved = diff["moved"]
+        st["total"] += len(targets)
+
+        with store.connect() as conn:
+            for old, new in moved:
+                store.relocate_book(conn, old, new, disk[new][0], disk[new][1])
+            store.mark_books_missing(conn, missing)
+            # previously missing files that are back unchanged flip back
+            back = [
+                p for p, (mid, mt, sz, status) in store.known_files().items()
+                if status == "missing" and p in disk
+                and abs(disk[p][0] - mt) <= 1e-6 and disk[p][1] == sz
+            ]
+            for p in back:
+                store.restore_book(conn, p)
+        st["removed"] = 0
+        st["missing"] = len(missing)
+        st["moved"] = len(moved)
+
+        def handle_error(rel: str, path, exc: Exception):
+            st["failed"] += 1
+            st["errors"].append({"book": rel, "error": f"{type(exc).__name__}: {exc}"[:300]})
+            st["errors"] = st["errors"][-50:]
+            try:
+                fs = path.stat()
+                with store.connect() as conn:
+                    store.mark_book(conn, rel, fs.st_mtime, fs.st_size,
+                                    path.suffix[1:].lower(), "error",
+                                    f"{type(exc).__name__}: {exc}"[:300])
+            except Exception:
+                pass
+
+        workers = max(1, st["workers"])
+        picker = _PriorityPicker(targets)
+        if workers == 1 or len(targets) < 2:
+            # serial path: simple and avoids pool startup for tiny runs
+            while True:
+                if self._stop.is_set():
+                    st["state"] = "stopped"
+                    break
+                rel = picker.pop()
+                if rel is None:
+                    break
+                st["current"] = [rel]
+                path = BOOKS_DIR / rel
+                try:
+                    rel_, mtime, size, _fmt, book = _extract_worker(rel)
+                    _embed_and_store(rel_, mtime, size, book)
+                    st["ok"] += 1
+                except Exception as e:
+                    handle_error(rel, path, e)
+                st["done"] += 1
+        else:
+            # parallel path: bounded in-flight window, owner consumes as
+            # extractions finish (priority order, not alphabetical)
+            with cf.ProcessPoolExecutor(max_workers=workers, mp_context=_MP_CONTEXT) as pool:
+                inflight: dict[cf.Future, str] = {}
+
+                def submit_next() -> bool:
+                    if self._stop.is_set():
+                        return False
+                    rel = picker.pop()
+                    if rel is None:
+                        return False
+                    inflight[pool.submit(_extract_worker, rel)] = rel
+                    return True
+
+                for _ in range(workers):
+                    submit_next()
+                while inflight:
+                    if self._stop.is_set():
+                        pool.shutdown(wait=False, cancel_futures=True)
+                        inflight.clear()
+                        st["state"] = "stopped"
+                        break
+                    st["current"] = sorted(inflight.values())
+                    done, _ = cf.wait(inflight, return_when=cf.FIRST_COMPLETED, timeout=0.5)
+                    for fut in done:
+                        rel = inflight.pop(fut)
+                        submit_next()
+                        path = BOOKS_DIR / rel
+                        try:
+                            rel_, mtime, size, _fmt, book = fut.result()
+                            _embed_and_store(rel_, mtime, size, book)
+                            st["ok"] += 1
+                        except Exception as e:
+                            handle_error(rel, path, e)
+                        st["done"] += 1
+
+            # per-batch cleanup only; heavy caches rebuild once at run end
+            if st["state"] == "running":
+                st["current"] = []
+
+    def _finish_run(self):
+        """Heavy refresh once per run (after the last batch): vector cache,
+        tag corpus, topic vocabulary."""
+        store.rebuild_vector_cache()
+        try:
+            store.refresh_tag_corpus()
+            store.refresh_topic_vocabulary()
+        except Exception:
+            pass
+        st = self.status
+        if st["state"] == "running":
+            st["state"] = "done"
 
 
 JOB = IngestionJob()

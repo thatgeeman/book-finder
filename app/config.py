@@ -18,7 +18,7 @@ DEFAULTS = {
     "host": "127.0.0.1",
     "port": 8181,
     "allow_remote": False,
-    "ingest": {"workers": 2},
+    "ingest": {"workers": 2, "chain": True, "watch_seconds": 300},
     "repo_url": "https://github.com/thatgeeman/book-finder",
     # Any OpenAI-compatible chat endpoint (OpenAI, OpenRouter, vLLM, LM Studio,
     # Ollama at http://localhost:11434/v1, ...). Empty key means unconfigured.
@@ -106,6 +106,13 @@ LLM_MODEL = _CFG["llm"]["model"]
 # Parallel extraction workers during ingestion (processes, not threads, to
 # bypass the GIL on text cleaning). Database writes stay on the owner thread.
 INGEST_WORKERS = max(1, int(_CFG["ingest"]["workers"]))
+# auto-pickup: after a batch, if new/changed books appeared, the same run
+# chains the next batch until the diff is empty
+INGEST_CHAIN = bool(_CFG["ingest"].get("chain", True))
+# idle watcher: seconds between background rescans (0 = off); when on,
+# a sync starts automatically if the library has pending books and no run
+# was manually stopped
+INGEST_WATCH_SECONDS = max(0, int(_CFG["ingest"].get("watch_seconds", 300)))
 
 REPO_URL = _CFG["repo_url"].rstrip("/")
 

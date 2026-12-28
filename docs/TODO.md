@@ -81,7 +81,9 @@ to **Done** as they land; keep this file current with the code.
 - [ ] Downweight boilerplate chapters (table of contents, index, glossary,
       copyright, contributing) that currently win relevance on short queries
 
-- [ ] Watch mode: periodic rescan + auto-ingest (config: `watch_interval_minutes`)
+- [x] Auto-pickup: chained batches until diff empty (`ingest.chain`) +
+      idle watcher (`ingest.watch_seconds`, default 300, never after a
+      manual stop; settings-editable)
 - [ ] Streaming reading plans (SSE) instead of request/response
 - [ ] Optional ingest-time chapter summaries for an extra "overview" index layer
 - [ ] Describe sync-consistency health in the UI (vector-cache lag, stale DB

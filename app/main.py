@@ -98,6 +98,27 @@ def startup():
     threading.Thread(target=backfill_book_tags, daemon=True).start()
     threading.Thread(target=refresh_vocab_and_topic_backfill, daemon=True).start()
 
+    def idle_watcher():
+        """When the library has pending books and no run is active, start one;
+        never fires after a manual stop or a run error."""
+        import time
+
+        while True:
+            time.sleep(max(30, _config.INGEST_WATCH_SECONDS))
+            if not _config.INGEST_WATCH_SECONDS:
+                return
+            try:
+                if JOB.is_running() or JOB.status["state"] not in JOB._WATCH_STATE_OK:
+                    continue
+                nxt = compute_diff()
+                if nxt["new"] or nxt["changed"]:
+                    JOB.start(full=False)
+            except Exception:
+                pass
+
+    if _config.INGEST_WATCH_SECONDS > 0:
+        threading.Thread(target=idle_watcher, daemon=True).start()
+
 
 def _serve_with_token(filename: str) -> HTMLResponse:
     html = (STATIC_DIR / filename).read_text(encoding="utf-8")

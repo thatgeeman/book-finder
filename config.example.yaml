@@ -28,6 +28,12 @@ allow_remote: false
 # 1 disables parallelism. Sensible range: 1-8.
 ingest:
   workers: 2
+  # when a batch finishes and new books appeared meanwhile, the same run
+  # chains the next batch automatically until the diff is empty
+  chain: true
+  # idle pickup: every N seconds, start a sync on its own if the library
+  # has pending books (0 = off). Never fires after a manual stop or error.
+  watch_seconds: 300
 
 # Optional reading plans: any OpenAI-compatible chat endpoint (OpenAI,
 # OpenRouter, vLLM, LM Studio, and Ollama via http://localhost:11434/v1).

@@ -11,7 +11,7 @@ from . import config
 
 EDITABLE_TOP = {"books_dir", "rag_dir", "embedding_model", "host", "port", "allow_remote", "llm", "ingest"}
 EDITABLE_LLM = {"base_url", "api_key", "model"}
-EDITABLE_INGEST = {"workers"}
+EDITABLE_INGEST = {"workers", "watch_seconds"}
 PLACEHOLDER_KEY = "not-needed"
 
 
@@ -34,7 +34,8 @@ def current_for_api() -> dict:
                 "api_key_set": bool(key),
                 "api_key_hint": ("…" + key[-4:]) if key else "",
             },
-            "ingest": {"workers": config.INGEST_WORKERS},
+            "ingest": {"workers": config.INGEST_WORKERS,
+                       "watch_seconds": config.INGEST_WATCH_SECONDS},
         },
     }
 
@@ -112,6 +113,14 @@ def _validate(updates: dict) -> dict:
             if not 1 <= v <= 8:
                 raise ValueError("ingest.workers must be between 1 and 8")
             out["ingest"] = {"workers": v}
+        if "watch_seconds" in sub:
+            try:
+                v = int(sub["watch_seconds"])
+            except (TypeError, ValueError):
+                raise ValueError("ingest.watch_seconds must be a number")
+            if not 0 <= v <= 86400:
+                raise ValueError("ingest.watch_seconds must be between 0 and 86400")
+            out.setdefault("ingest", {})["watch_seconds"] = v
     return out
 
 
@@ -165,6 +174,7 @@ def save_updates(updates: dict) -> dict:
     config.LLM_API_KEY = config._CFG["llm"]["api_key"]
     config.LLM_MODEL = config._CFG["llm"]["model"]
     config.INGEST_WORKERS = max(1, int(config._CFG["ingest"]["workers"]))
+    config.INGEST_WATCH_SECONDS = max(0, int(config._CFG["ingest"].get("watch_seconds", 300)))
 
     restart = [n for n in watched if getattr(config, n) != old[n]]
     applied = []

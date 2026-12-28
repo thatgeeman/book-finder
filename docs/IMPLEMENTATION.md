@@ -70,6 +70,16 @@ the owner thread, which keeps SQLite single-writer (WAL) and removes any need
 for file-lock coordination between workers. `workers: 1` keeps a serial fast
 path and is also used automatically for runs of one book.
 
+Auto-pickup so new books never wait for a manual resync: with
+`ingest.chain` (default on), a run chains batches until the diff is empty —
+books added to the library *while a sync runs* are ingested by the very
+next batch of the same run, with accumulating totals (`batch` counter in
+the status). With `ingest.watch_seconds` (default 300, meaning 5 minutes;
+0 disables; editable in `/settings`), an idle watcher additionally starts a
+sync on its own whenever the library has pending books — and only a sync
+that ended on its own (`idle`/`done`), never one the user **stopped**
+manually or that errored.
+
 Queue priorities: `POST /api/queue/prio` inserts any library file into the
 `queue` table (same SQLite file, so priorities sync with the index and
 survive restarts); the owner thread re-picks its next book from that table
