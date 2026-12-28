@@ -1,34 +1,21 @@
 # book-finder
 
-Semantic, chapter-level search over a local library of PDF and EPUB books.
+<p align="center">
+  <img src="hero.png" alt="book-finder — semantic search returning ranked chapters with relevance scores, page numbers, and excerpts" width="880">
+</p>
 
-Instead of full-text keyword matching, book-finder indexes every chapter of
-every book with vector embeddings and answers questions like *“which chapter of
-which book covers breadth-first search?”* — returning ranked results with the
-book title, chapter name, page range and a matching excerpt. An optional local
-OpenAI-compatible LLM endpoint can synthesize a reading plan, including
-preparatory chapters when the topic requires background.
+Semantic, **chapter-level** search over a local library of PDF and EPUB books — running entirely on your own machine. No cloud, no API keys required for search, no telemetry.
 
-## Features
+Ask *"which chapter of which book covers breadth-first search?"* and get back the exact book, chapter, and page range with a matching excerpt — ranked by meaning, not keywords. Optionally wire in a local LLM and it will turn those results into a reading plan: where to start, what to read next, and which prerequisites you're missing.
 
-- Chapter-aware indexing: uses the PDF table of contents and EPUB headings,
-  with page-range tracking, so results point to exact locations
-- Fully local and offline: no API keys or cloud services (a one-time model
-  download is the only network access)
-- Incremental indexing: rescans only added/changed/removed books; parallel
-  extraction across worker processes with single-writer SQLite commits
-- Portable index: stored as SQLite + NumPy inside the library itself, so a
-  synced folder (Drive/Dropbox/iCloud) gives you a ready index on every machine
-- Zero-config web UI: search, copy paths or open the file location directly
-  from results
-- Search & plan history: repeat queries are served from stored results and
-  stored plans (invalidated automatically when the index changes), browsable
-  at `/history` with a clickable tag cloud
-- Library overview at `/library`: ingested books with idf-damped topic tags,
-  plus the pending queue
-- Optional reading plans through any OpenAI-compatible endpoint (OpenAI,
-  OpenRouter, local servers like Ollama or LM Studio), with an editable
-  system prompt and a JSONL call log
+## Why book-finder
+
+- **Chapter-level, not file-level.** Indexing uses each PDF's table of contents and EPUB headings, so a result points to the exact chapter and page range — not "some 900-page PDF that might mention it."
+- **Private and local-first.** Embeddings run on-device via ONNX. Your books never leave your machine, and search works fully offline. The index lives *inside* your library folder, so a synced Drive/Dropbox/iCloud folder hands you a ready index on every device.
+- **Fast where it counts.** A warm search over tens of thousands of chunks returns in milliseconds, and repeat queries are served from a result cache that invalidates itself the moment the index changes. Re-syncing only re-processes books you added or changed.
+- **Scales its own workload.** Extraction runs across worker processes with backpressure; the database stays single-writer, so indexing in the background never corrupts or blocks your searches.
+- **Optional AI reading plans.** Point it at any OpenAI-compatible endpoint — OpenAI, OpenRouter, or a local Ollama / LM Studio — for synthesized reading plans. Search is fully functional without it.
+- **Boring on purpose.** Plain SQLite + NumPy, a single-page UI with no build step, and a config file you can read in one sitting.
 
 ## Requirements
 
@@ -84,7 +71,7 @@ To keep using a local Ollama model for plans, set
 > and extension points — lives in [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md)
 > and is served in the app at `/docs`.
 
-1. **Extraction** — PyMuPDF reads each PDF’s outline and splits pages into
+1. **Extraction** — PyMuPDF reads each PDF's outline and splits pages into
    chapters (fixed page windows when no outline exists); EPUBs are split at
    their headings. Chapters are packed into chunks of at most ~1.2 kB,
    with book and chapter titles prepended as embedding context.
