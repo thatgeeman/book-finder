@@ -32,6 +32,9 @@ Local webapp: semantic chapter-level search over a Google-Drive-synced book libr
   `<rag_dir>/logs/reading_plans.jsonl` (never log API keys). Must stay
   optional and non-blocking.
 - `app/main.py` — API routes + static hosting. `app/static/index.html` — the whole UI.
+  `app/static/vendor/` holds vendored JS (currently mermaid 13, ~2.7 MB) used by
+  the docs pages; vendored, not CDN, to keep the app offline. Upgrade by replacing
+  the file with the matching `dist/mermaid.min.js` from the same major version.
 - `docs/IMPLEMENTATION.md` — technical reference, rendered in-app at `/docs`. Keep it
   in sync with any pipeline/storage/scoring changes.
 - `docs/TODO.md` — maintained work-item list (any `docs/*.md` is served at

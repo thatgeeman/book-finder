@@ -125,6 +125,30 @@ DOCS_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8">
 {body}
 </body></html>"""
 
+# Vendored mermaid (no CDN: the app works offline). Converts python-markdown's
+# <pre><code class="language-mermaid"> blocks into rendered diagrams.
+MERMAID_SNIPPET = """
+<script src="/static/vendor/mermaid.min.js"></script>
+<script>
+(function () {
+  var blocks = document.querySelectorAll("pre > code.language-mermaid");
+  if (!blocks.length || !window.mermaid) return;
+  var nodes = [];
+  blocks.forEach(function (code) {
+    var div = document.createElement("div");
+    div.className = "mermaid";
+    div.textContent = code.textContent;
+    code.parentElement.replaceWith(div);
+    nodes.push(div);
+  });
+  mermaid.initialize({ startOnLoad: false, theme: "dark", securityLevel: "loose" });
+  mermaid.run({ nodes: nodes }).catch(function (e) {
+    console.error("mermaid rendering failed:", e);
+  });
+})();
+</script>
+"""
+
 
 def _render_doc(name: str) -> str:
     """Render docs/<name> thematically; /docs shows IMPLEMENTATION.md."""
@@ -144,7 +168,10 @@ def _render_doc(name: str) -> str:
         href = "/docs" if p.stem == "IMPLEMENTATION" else f"/docs/{p.stem}"
         links.append(f'<a href="{href}">{label}</a>')
     nav = " · ".join(links)
-    return DOCS_PAGE.format(body=body).replace("← back to search</a>", f"← back to search</a> · {nav}")
+    page = DOCS_PAGE.format(body=body).replace("← back to search</a>", f"← back to search</a> · {nav}")
+    if "language-mermaid" in body:
+        page = page.replace("</body></html>", MERMAID_SNIPPET + "</body></html>")
+    return page
 
 
 @app.get("/docs", response_class=HTMLResponse)

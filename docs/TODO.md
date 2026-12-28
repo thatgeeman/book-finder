@@ -31,6 +31,7 @@ to **Done** as they land; keep this file current with the code.
 - [x] Results grouped per book (`groups` in the API), collapsible book
       sections in the UI (top group open), LLM prompt receives the same
       book-bucketed layout with continuous chapter numbering
+- [x] Mermaid diagrams render in-app on `/docs` (vendored mermaid 13, no CDN)
 - [x] LLM connection test from the settings UI (typed/saved/keyless; details
       box with status, latency, reply or error body) via `/api/config/test-llm`
 - [x] Settings UI at `/settings`: edit config (incl. llm endpoint/model/key,
