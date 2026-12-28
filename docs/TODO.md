@@ -34,6 +34,9 @@ to **Done** as they land; keep this file current with the code.
 - [x] `/library`: ingested documents with idf-damped topic tags (NLTK
       stopwords) + startup backfill; pending queue from the diff
 - [x] NLTK for stopword lexicon/token processing (regex fallback offline)
+- [x] Ingest priority queue: `queue` table + live next-slot re-pick mid-run,
+      prio/deprio toggles in `/library`; paginated library with title-keyword
+      search (server-side)
 - [x] Tag removal everywhere: hover-× on history card chips (row level),
       cloud chips (strip from all rows), live-search chips (remove by query
       key); `/api/history/topic/remove`; history refreshes on tab focus so

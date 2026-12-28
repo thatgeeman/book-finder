@@ -401,12 +401,44 @@ def library_page():
 
 
 @app.get("/api/documents")
-def documents():
-    """Ingested documents (with topic tags) plus the pending queue."""
+def documents(page: int = Query(0, ge=0), per_page: int = Query(10, ge=1, le=100),
+              q: str = Query("")):
+    """Ingested documents (paginated, title-keyword filter) plus pending."""
     diff = compute_diff() if BOOKS_DIR.exists() else {"new": [], "changed": [], "missing": [], "moved": []}
-    pending = [{"rel_path": p, "state": "new"} for p in diff["new"]]
-    pending += [{"rel_path": p, "state": "changed"} for p in diff["changed"]]
-    return {"ingested": store.list_documents(), "pending": pending}
+    prios = store.queue_priorities()
+    prio_rank = {p: i for i, (p, _) in enumerate(
+        sorted(prios.items(), key=lambda kv: (-kv[1][0], kv[1][1])))}
+    pending = [
+        {"rel_path": p, "state": "new", "prio": prios.get(p, (0, ""))[0],
+         "prio_rank": prio_rank.get(p)}
+        for p in diff["new"]
+    ] + [
+        {"rel_path": p, "state": "changed", "prio": prios.get(p, (0, ""))[0],
+         "prio_rank": prio_rank.get(p)}
+        for p in diff["changed"]
+    ]
+    pending.sort(key=lambda r: (r["prio_rank"] is None, r["prio_rank"] or 0, r["rel_path"]))
+    return {
+        "ingested": store.list_documents_paged(page=page, per_page=per_page, q=q),
+        "pending": pending,
+    }
+
+
+@app.post("/api/queue/prio", dependencies=[Depends(require_token)])
+def queue_prio(payload: dict = Body(...)):
+    """Prioritize (or re-order) a pending book for the next ingest slot."""
+    rel = str(payload.get("rel_path", ""))
+    if not rel:
+        raise HTTPException(400, "rel_path is required")
+    priority = int(payload.get("priority", 1))
+    store.prio_book(rel, max(1, priority))
+    return {"queued": rel, "priority": max(1, priority)}
+
+
+@app.post("/api/queue/deprio", dependencies=[Depends(require_token)])
+def queue_deprio(payload: dict = Body(...)):
+    store.deprio_book(str(payload.get("rel_path", "")))
+    return {"dequeued": payload.get("rel_path")}
 
 
 @app.get("/api/books/missing")

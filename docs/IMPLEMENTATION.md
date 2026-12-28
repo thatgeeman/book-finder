@@ -70,6 +70,25 @@ the owner thread, which keeps SQLite single-writer (WAL) and removes any need
 for file-lock coordination between workers. `workers: 1` keeps a serial fast
 path and is also used automatically for runs of one book.
 
+Queue priorities: `POST /api/queue/prio` inserts any library file into the
+`queue` table (same SQLite file, so priorities sync with the index and
+survive restarts); the owner thread re-picks its next book from that table
+after each completion, so a prio takes effect for the very next slot even
+mid-run (pending files need no `books` row). Dequeue semantics:
+
+| Outcome | Queue row | Next sync |
+|---|---|---|
+| success, or "skipped, no text" | removed | normal order |
+| extract/embed error | kept | retried at the front (until fixed or deprio'd) |
+| stop / restart | untouched | prios resume at the front |
+
+`/api/queue/deprio` removes a prio manually; a queue row whose file
+disappears is inert (the picker only considers targets from the current
+diff). The `/library` page shows the pending queue with positional ranks.
+
+Books can be browsed at `/library`: paginated ingested documents with
+title-keyword search (all keywords must match) plus the pending queue on top.
+
 A sync can be stopped cooperatively (`POST /api/ingest/stop`, or the stop
 button in the UI): the run halts between books, pending extractions are
 cancelled, and everything committed so far stays indexed, so the next sync
@@ -233,7 +252,9 @@ without the LLM. To use Ollama, set `base_url` to
 | `/api/searches` | GET | Stored search history (results replay, no re-search) |
 | `/api/plans` | GET | Stored reading plans |
 | `/api/plans/tags` | GET | Tag cloud aggregate over all queries |
-| `/api/documents` | GET | Ingested books with topic tags plus the pending queue |
+| `/api/documents` | GET | Paginated ingested books (title keywords) with tags plus pending |
+| `/api/queue/prio` | POST | Priority for a pending book (live next-slot re-pick) |
+| `/api/queue/deprio` | POST | Clear a priority |
 
 `reveal` resolves the path and requires it to stay inside `books_dir`,
 preventing path traversal, including symlinks pointing out of

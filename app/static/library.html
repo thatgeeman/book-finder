@@ -39,9 +39,18 @@
   .state.new { background: #16324a; color: #8fc1ff; }
   .state.changed { background: #3a2f10; color: var(--warn); }
   .state.skipped, .state.error, .state.missing { background: #3a1c1c; color: var(--err); }
+  .prio { background: var(--panel2); color: var(--dim); border: 1px solid var(--border);
+          border-radius: 6px; padding: 2px 10px; font-size: 12px; cursor: pointer; }
+  .prio:hover { border-color: var(--warn); color: var(--warn); }
+  .prio.on { border-color: var(--warn); color: var(--warn); font-weight: 700; }
   .count { color: #0b1220; background: var(--accent2); border-radius: 10px;
            font-size: 11px; padding: 1px 8px; font-weight: 600; }
   .count.pending { background: var(--warn); }
+  .pager { display: flex; gap: 12px; align-items: center; justify-content: center;
+           margin-top: 20px; font-size: 14px; }
+  .pager button { background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+                  border-radius: 8px; padding: 6px 16px; cursor: pointer; }
+  .pager button:disabled { opacity: .4; cursor: default; }
 </style>
 </head>
 <body>
@@ -49,21 +58,40 @@
   <div class="sub" id="statsline"></div>
 
   <h2><span class="count pending" id="pcount"></span> pending — on disk, not ingested yet</h2>
+  <div class="sub" style="margin-bottom:8px">prio moves a book to the front of the ingest queue, effective for the next slot even mid-run.</div>
   <div id="pending"></div>
 
   <h2><span class="count" id="icount"></span> ingested</h2>
-  <input id="filter" placeholder="filter by title, author, tag or path…">
+  <input id="filter" placeholder="search keywords in titles…">
   <div id="ingested" style="margin-top:12px"></div>
+  <div class="pager">
+    <button id="prev" onclick="go(-1)">← prev</button>
+    <span id="pg" style="color:var(--dim)"></span>
+    <button id="next" onclick="go(1)">next →</button>
+  </div>
 
 <script>
 const $ = id => document.getElementById(id);
+const TOKEN = (document.querySelector('meta[name=bf-token]') || {}).content || "";
 const esc = s => (s||"").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-let DOCS = [];
+let page = 0, total = 0, q = "";
+const PER = 10;
 
-function rowPending(p){
-  return `<div class="row"><span class="t">${esc(p.rel_path.split("/").pop())}</span>
-    <span class="state ${p.state}">${p.state}</span><span class="meta">index on next sync</span>
+function rowPending(p, i){
+  return `<div class="row">
+    <button class="prio ${p.prio ? "on" : ""}" title="${p.prio ? "remove priority" : "ingest this next"}"
+      onclick="togglePrio('${p.rel_path.replace(/'/g,"\\'")}', ${p.prio ? 1 : 0})">${p.prio ? "▲ next" : "△ prio"}</button>
+    <span class="t">${esc(p.rel_path.split("/").pop())}</span>
+    <span class="state ${p.state}">${p.state}</span>
+    ${p.prio && p.prio_rank != null ? `<span class="meta">#${p.prio_rank+1} in prio queue</span>` : ""}
     <span class="path">${esc(p.rel_path)}</span></div>`;
+}
+async function togglePrio(rel, wasPrio){
+  const url = wasPrio ? "/api/queue/deprio" : "/api/queue/prio";
+  await fetch(url, {method: "POST",
+    headers: {"Content-Type": "application/json", "X-Book-Finder-Token": TOKEN},
+    body: JSON.stringify({rel_path: rel})});
+  loadPage();
 }
 function rowDoc(d){
   const chips = (d.tags||[]).map(t =>
@@ -77,44 +105,39 @@ function rowDoc(d){
     <span class="meta">${d.chunks} chunks</span>${chips}
     <span class="path">${esc(d.rel_path)}</span></div>`;
 }
-const TOKEN = (document.querySelector('meta[name=bf-token]') || {}).content || "";
 async function removeTag(ev, relPath, tag, el){
   ev.stopPropagation();
-  const r = await fetch("/api/books/tags/remove", {
-    method: "POST",
+  const r = await fetch("/api/books/tags/remove", {method: "POST",
     headers: {"Content-Type": "application/json", "X-Book-Finder-Token": TOKEN},
-    body: JSON.stringify({rel_path: relPath, tag}),
-  });
+    body: JSON.stringify({rel_path: relPath, tag})});
   if (!r.ok) return;
-  const d = await r.json();
-  const doc = DOCS.find(x => x.rel_path === relPath);
-  if (doc) doc.tags = d.tags;
   el.parentElement.remove();
 }
-function applyFilter(){
-  const q = $("filter").value.trim().toLowerCase();
-  const rows = q ? DOCS.filter(d =>
-    (d.title||"").toLowerCase().includes(q) ||
-    (d.authors||"").toLowerCase().includes(q) ||
-    (d.rel_path||"").toLowerCase().includes(q) ||
-    (d.tags||[]).some(t => t.includes(q))) : DOCS;
-  $("ingested").innerHTML = rows.length ? rows.map(rowDoc).join("")
-    : `<div class="sub">no documents match.</div>`;
-}
+function go(dn){ const np = page + dn; if (np < 0 || np*PER >= total) return; page = np; loadPage(); }
 
-(async () => {
-  const d = await (await fetch("/api/documents")).json();
-  DOCS = d.ingested;
-  const tags = new Set(); DOCS.forEach(x => (x.tags||[]).forEach(t => tags.add(t)));
-  $("statsline").textContent =
-    `${DOCS.length} ingested · ${tags.size} distinct topic tags · ${d.pending.length} pending`;
+async function loadPage(){
+  const url = `/api/documents?page=${page}&per_page=${PER}&q=${encodeURIComponent(q)}`;
+  const d = await (await fetch(url)).json();
+  total = d.ingested.total;
+  $("statsline").textContent = `${total} ingested · ${d.pending.length} pending`;
   $("pcount").textContent = d.pending.length;
-  $("icount").textContent = DOCS.length;
+  $("icount").textContent = total;
   $("pending").innerHTML = d.pending.length ? d.pending.map(rowPending).join("")
     : `<div class="sub">nothing pending — everything on disk is ingested.</div>`;
-  applyFilter();
-  $("filter").addEventListener("input", applyFilter);
-})();
+  $("ingested").innerHTML = d.ingested.docs.length ? d.ingested.docs.map(rowDoc).join("")
+   : `<div class="sub">no documents match "${esc(q)}".</div>`;
+  const pages = Math.max(1, Math.ceil(total / PER));
+  $("pg").textContent = total ? `page ${page+1} of ${pages}` : "";
+  $("prev").disabled = page === 0;
+  $("next").disabled = (page+1) * PER >= total;
+}
+
+let debounce = null;
+$("filter").addEventListener("input", () => {
+  clearTimeout(debounce);
+  debounce = setTimeout(() => { q = $("filter").value.trim(); page = 0; loadPage(); }, 250);
+});
+loadPage();
 </script>
 </body>
 </html>

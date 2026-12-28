@@ -60,6 +60,11 @@ CREATE TABLE IF NOT EXISTS searches(
   results TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_searches_norm ON searches(query_norm, k);
+CREATE TABLE IF NOT EXISTS queue(
+  rel_path TEXT PRIMARY KEY,
+  priority INTEGER DEFAULT 1,
+  added_at TEXT
+);
 """
 
 
@@ -470,6 +475,35 @@ def stats() -> dict:
     return {"books": books, "missing": missing, "skipped": skipped, "chunks": chunks, "last_ingested": last}
 
 
+# ---------------------------------------------------------------------------
+# ingestion priority queue
+# ---------------------------------------------------------------------------
+
+def queue_priorities() -> dict[str, tuple[int, str]]:
+    with connect() as conn:
+        rows = conn.execute("SELECT rel_path, priority, added_at FROM queue").fetchall()
+    return {r["rel_path"]: (r["priority"], r["added_at"] or "") for r in rows}
+
+
+def prio_book(rel_path: str, priority: int = 1) -> None:
+    with connect() as conn:
+        conn.execute(
+            """INSERT INTO queue(rel_path, priority, added_at)
+               VALUES (?,?, datetime('now'))
+               ON CONFLICT(rel_path) DO UPDATE SET priority=excluded.priority""",
+            (rel_path, priority),
+        )
+
+
+def deprio_book(rel_path: str) -> None:
+    with connect() as conn:
+        conn.execute("DELETE FROM queue WHERE rel_path=?", (rel_path,))
+
+
+def dequeue(rel_path: str) -> None:
+    deprio_book(rel_path)
+
+
 def list_documents() -> list[dict]:
     with connect() as conn:
         rows = conn.execute(
@@ -487,6 +521,36 @@ def list_documents() -> list[dict]:
             d["tags"] = []
         out.append(d)
     return out
+
+
+def list_documents_paged(page: int = 0, per_page: int = 10, q: str = "") -> dict:
+    """Title-keyword search over ingested documents with pagination.
+    All keywords must match the title (case-insensitive)."""
+    clauses, args = ["1=1"], []
+    for kw in q.lower().split():
+        clauses.append("lower(b.title) LIKE ?")
+        args.append(f"%{kw}%")
+    where = " AND ".join(clauses)
+    with connect() as conn:
+        total = conn.execute(f"SELECT COUNT(*) c FROM books b WHERE {where}", args).fetchone()["c"]
+        rows = conn.execute(
+            f"""SELECT b.rel_path, b.title, b.authors, b.format, b.status, b.note,
+                       b.tags, b.ingested_at, COUNT(c.id) chunks
+                FROM books b LEFT JOIN chunks c ON c.book_id=b.id
+                WHERE {where}
+                GROUP BY b.id ORDER BY b.ingested_at DESC
+                LIMIT ? OFFSET ?""",
+            args + [per_page, page * per_page],
+        ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["tags"] = json.loads(d["tags"]) if d.get("tags") else []
+        except ValueError:
+            d["tags"] = []
+        out.append(d)
+    return {"total": total, "page": page, "per_page": per_page, "docs": out}
 
 
 def books_missing_tags() -> list[int]:

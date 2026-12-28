@@ -150,6 +150,29 @@ def missing_suggestions() -> list[dict]:
 # ingestion job
 # ---------------------------------------------------------------------------
 
+class _PriorityPicker:
+    """Picks the next target live from the queue table, so a prio set during
+    a running sync takes effect for the very next book. Prioritized entries
+    first (higher priority, then earlier added), the rest alphabetically."""
+
+    def __init__(self, targets: list[str]):
+        self.remaining = sorted(targets)
+
+    def pop(self) -> str | None:
+        if not self.remaining:
+            return None
+        prios = store.queue_priorities()
+        prios_mine = [(p[0], -(prios[p][0]), prios[p][1])
+                      for p in self.remaining if p in prios]
+        if prios_mine:
+            prios_mine.sort(key=lambda x: (x[1], x[2], x[0]))
+            nxt = prios_mine[0][0]
+        else:
+            nxt = self.remaining[0]
+        self.remaining.remove(nxt)
+        return nxt
+
+
 def _embed_and_store(rel: str, mtime: float, size: int, book) -> None:
     """Owner-thread only: embed a book's chunks and commit in one transaction."""
     with store.connect() as conn:
@@ -168,9 +191,11 @@ def _embed_and_store(rel: str, mtime: float, size: int, book) -> None:
                 [f"{header} > {c.chapter}\n\n{c.text}" for c in book.chunks]
             )
             store.save_book(conn, rel, mtime, size, book, vectors)
+            store.dequeue(rel)
         else:
             store.mark_book(conn, rel, mtime, size, book.fmt, "skipped",
                             book.note or "no extractable text")
+            store.dequeue(rel)
 
 
 def _extract_worker(rel: str):
@@ -289,11 +314,15 @@ class IngestionJob:
                     pass
 
             workers = max(1, st["workers"])
+            picker = _PriorityPicker(targets)
             if workers == 1 or len(targets) < 2:
                 # serial path: simple and avoids pool startup for tiny runs
-                for rel in targets:
+                while True:
                     if self._stop.is_set():
                         st["state"] = "stopped"
+                        break
+                    rel = picker.pop()
+                    if rel is None:
                         break
                     st["current"] = [rel]
                     path = BOOKS_DIR / rel
@@ -306,17 +335,15 @@ class IngestionJob:
                     st["done"] += 1
             else:
                 # parallel path: bounded in-flight window, owner consumes as
-                # extractions finish (completion order, not alphabetical)
-                todo = iter(targets)
+                # extractions finish (priority order, not alphabetical)
                 with cf.ProcessPoolExecutor(max_workers=workers, mp_context=_MP_CONTEXT) as pool:
                     inflight: dict[cf.Future, str] = {}
 
                     def submit_next() -> bool:
                         if self._stop.is_set():
                             return False
-                        try:
-                            rel = next(todo)
-                        except StopIteration:
+                        rel = picker.pop()
+                        if rel is None:
                             return False
                         inflight[pool.submit(_extract_worker, rel)] = rel
                         return True
