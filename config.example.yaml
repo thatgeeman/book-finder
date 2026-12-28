@@ -22,9 +22,12 @@ host: "127.0.0.1"
 port: 8181
 allow_remote: false
 
-# Optional: if a local Ollama server is reachable, the UI can produce a
-# synthesized reading plan from the retrieved chapters. The app works fully
-# without it.
-ollama:
-  url: "http://localhost:11434"
-  model: "llama3.2"
+# Optional reading plans: any OpenAI-compatible chat endpoint (OpenAI,
+# OpenRouter, vLLM, LM Studio, and Ollama via http://localhost:11434/v1).
+# Leave api_key empty to disable; the app works fully without it. The system
+# prompt is prompts/reading_plan.system.txt; calls are logged to
+# <rag_dir>/logs/reading_plans.jsonl.
+llm:
+  base_url: "https://api.openai.com/v1"
+  api_key: ""
+  model: "gpt-4o-mini"

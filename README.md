@@ -6,8 +6,8 @@ Instead of full-text keyword matching, book-finder indexes every chapter of
 every book with vector embeddings and answers questions like *“which chapter of
 which book covers breadth-first search?”* — returning ranked results with the
 book title, chapter name, page range and a matching excerpt. An optional local
-LLM (Ollama) can synthesize a reading plan, including preparatory chapters when
-the topic requires background.
+OpenAI-compatible LLM endpoint can synthesize a reading plan, including
+preparatory chapters when the topic requires background.
 
 ## Features
 
@@ -20,7 +20,9 @@ the topic requires background.
   synced folder (Drive/Dropbox/iCloud) gives you a ready index on every machine
 - Zero-config web UI: search, copy paths or open the file location directly
   from results
-- Optional reading plans through a local [Ollama](https://ollama.com) server
+- Optional reading plans through any OpenAI-compatible endpoint (OpenAI,
+  OpenRouter, local servers like Ollama or LM Studio), with an editable
+  system prompt and a JSONL call log
 
 ## Requirements
 
@@ -51,10 +53,14 @@ All settings live in `config.yaml` (gitignored; see
 | `rag_dir` | `<books_dir>/.rag` | Index storage; keep inside the library to sync it |
 | `embedding_model` | `BAAI/bge-small-en-v1.5` | Changing forces a full re-index |
 | `host` / `port` | `127.0.0.1` / `8181` | Web server binding (no authentication) |
-| `ollama.url` / `ollama.model` | localhost / `llama3.2` | Optional reading-plan generation |
+| `llm.base_url` / `llm.api_key` / `llm.model` | OpenAI / empty / `gpt-4o-mini` | Optional reading-plan generation |
 
 Every key can also be overridden with an environment variable (`BOOKS_DIR`,
-`RAG_DIR`, `EMBEDDING_MODEL`, `HOST`, `PORT`, `OLLAMA_URL`, `OLLAMA_MODEL`).
+`RAG_DIR`, `EMBEDDING_MODEL`, `HOST`, `PORT`, `ALLOW_REMOTE`, `LLM_BASE_URL`,
+`LLM_API_KEY`, `LLM_MODEL`). `OPENAI_API_KEY` is honored as a fallback key.
+
+To keep using a local Ollama model for plans, set
+`base_url: http://localhost:11434/v1` and leave `api_key` empty.
 
 ## How it works
 
@@ -71,9 +77,10 @@ Every key can also be overridden with an environment variable (`BOOKS_DIR`,
 3. **Search** — the query is embedded, cosine-similar chunks are aggregated
    per chapter with title-based boosting and per-book diversification, and
    the top chapters are returned with excerpts.
-4. **Reading plan (optional)** — the top chapters are passed to a local Ollama
-   model with instructions to order them: what to start with, what to read
-   deeper, and which chapters are prerequisites.
+4. **Reading plan (optional)** — the top chapters are passed to any
+   OpenAI-compatible chat endpoint with an editable system prompt
+   (`prompts/reading_plan.system.txt`); every call is logged as JSONL under
+   `<rag_dir>/logs/`.
 
 The index is just two files (`books.db`, `vectors.npz`). Hidden directories
 are never scanned, so the index file itself is never ingested. Avoid running

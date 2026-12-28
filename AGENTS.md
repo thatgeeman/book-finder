@@ -22,7 +22,10 @@ Local webapp: semantic chapter-level search over a Google-Drive-synced book libr
 - `app/ingest.py` — disk scan (skips hidden dirs; `.rag` is never ingested), diffing,
   background ingest thread, embedding via fastembed (`BAAI/bge-small-en-v1.5`, pinned).
 - `app/search.py` — numpy cosine search, chapter aggregation, title keyword boost.
-- `app/llm.py` — optional Ollama reading plan; must stay optional and non-blocking.
+- `app/llm.py` — optional reading plan through any OpenAI-compatible endpoint;
+  system prompt in `prompts/reading_plan.system.txt`, call log at
+  `<rag_dir>/logs/reading_plans.jsonl` (never log API keys). Must stay
+  optional and non-blocking.
 - `app/main.py` — API routes + static hosting. `app/static/index.html` — the whole UI.
 - `docs/IMPLEMENTATION.md` — technical reference, rendered in-app at `/docs`. Keep it
   in sync with any pipeline/storage/scoring changes.

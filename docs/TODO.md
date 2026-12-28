@@ -26,6 +26,12 @@ to **Done** as they land; keep this file current with the code.
       a parser in `extractor.py`)
 - [ ] Debounced search-as-you-type + `/` keyboard shortcut to focus the input
 
+## Done
+
+- [x] Reading plans generalized to any OpenAI-compatible endpoint (was
+      Ollama-only); system prompt in `prompts/reading_plan.system.txt`, JSONL
+      call log at `<rag_dir>/logs/reading_plans.jsonl`
+
 ## Later / ideas
 
 - [ ] Watch mode: periodic rescan + auto-ingest (config: `watch_interval_minutes`)

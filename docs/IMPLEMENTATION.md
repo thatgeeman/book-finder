@@ -13,7 +13,7 @@ flowchart LR
         C[("vectors.npz<br>derived cache")]
     end
     DB -->|"embed query,<br>cosine, aggregate"| R["Ranked chapters<br>with citations"]
-    R --> P["Optional Ollama<br>reading plan"]
+    R --> P["Optional LLM<br>reading plan"]
 ```
 
 Key properties:
@@ -21,7 +21,7 @@ Key properties:
 - **Everything is local.** Embeddings run on CPU through ONNX
   ([fastembed](https://qdrant.github.io/fastembed/), `BAAI/bge-small-en-v1.5`,
   384 dimensions). The only network traffic ever needed is the one-time model
-  download, plus optional calls to a localhost Ollama server.
+  download, plus optional calls to a configured reading-plan endpoint.
 - **The index lives with the books.** `rag_dir` defaults to a `.rag` folder
   inside the library. On a cloud-synced folder (Drive, Dropbox, iCloud), the
   index syncs alongside the books, so a second machine can search immediately
@@ -149,13 +149,18 @@ excerpt, and the library-relative path of every result.
 
 ### Reading plans (optional)
 
-When enabled and an Ollama server answers on `ollama.url` (availability is
-probed with a 2 second timeout, cached for 30 seconds), the top 12 results
-are formatted as numbered references and passed to the local model with
-instructions to order them: what to start with, what to read to go deeper,
-and which chapters are prerequisites, citing exact books, chapters and
-pages. Any failure degrades silently to plain retrieval; the app is fully
-functional without Ollama.
+When enabled, the top 12 results are formatted as numbered references and
+sent to any OpenAI-compatible chat endpoint (`llm.base_url`, `llm.model`).
+The system prompt is an editable text file,
+[prompts/reading_plan.system.txt](../prompts/reading_plan.system.txt), with a
+built-in fallback. Endpoint availability is probed for 30-second-cached
+results via the models list (skipped entirely when no key is configured for
+a remote endpoint). Every call appends one JSON line to
+`<rag_dir>/logs/reading_plans.jsonl`: timestamp, endpoint, model, query,
+references, response, token usage and latency — never the API key. Any
+failure degrades silently to plain retrieval; the app is fully functional
+without the LLM. To use Ollama, set `base_url` to
+`http://localhost:11434/v1` and leave the key empty.
 
 ## HTTP API
 
@@ -202,7 +207,8 @@ the PDF and EPUB native libraries, so keep dependencies updated.
 Resolution order, later wins: built-in defaults, then `config.yaml`
 (gitignored, created from `config.example.yaml` on first run), then
 environment variables (`BOOKS_DIR`, `RAG_DIR`, `EMBEDDING_MODEL`, `HOST`,
-`PORT`, `ALLOW_REMOTE`, `OLLAMA_URL`, `OLLAMA_MODEL`).
+`PORT`, `ALLOW_REMOTE`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`;
+`OPENAI_API_KEY` is honored as a fallback key.
 `BOOK_FINDER_CONFIG` points at a different config file. See
 [config.example.yaml](../config.example.yaml) for the full schema with
 comments.
@@ -231,7 +237,8 @@ app/
   store.py      sqlite store plus npz vector cache
   ingest.py     scanning, diffing, background ingestion, embedding
   search.py     scoring, aggregation, boosting, diversity
-  llm.py        optional Ollama reading plan
+  llm.py        optional reading plan via OpenAI-compatible endpoints
+prompts/reading_plan.system.txt   editable plan system prompt
   main.py       FastAPI routes, security middleware
   static/       single-page UI
 tests/smoke_test.py   end-to-end fixture test

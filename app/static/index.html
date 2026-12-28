@@ -126,7 +126,8 @@ async function refreshStatus(){
     const p = s.pending.new + s.pending.changed;
     $("pending").textContent = p ? ` (${p} new)` : "";
     $("pending").className = p ? "pill warn" : "";
-    $("llmstate").textContent = s.llm.available ? "(ollama ✓)" : "(needs ollama)";
+    $("llmstate").textContent = s.llm.available ? `(${s.llm.model} ✓)` : "(configure llm in config.yaml)";
+    $("llmstate").title = s.llm.available ? s.llm.base_url : (s.llm.error || "");
     if (!s.llm.available) { $("llm").checked = false; $("llm").disabled = true; } else { $("llm").disabled = false; }
     updateProgress(s.ingestion);
     return s.ingestion;

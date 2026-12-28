@@ -15,13 +15,14 @@ from .config import (
     BOOKS_DIR,
     EMBEDDING_MODEL,
     HOST,
+    LLM_BASE_URL,
+    LLM_MODEL,
     LOOPBACK_HOSTS,
-    OLLAMA_MODEL,
     PROJECT_ROOT,
     RAG_DIR,
 )
 from .ingest import JOB, compute_diff
-from .llm import ollama_available, reading_plan
+from .llm import llm_available, reading_plan
 from .search import search
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -129,7 +130,7 @@ def docs_named(name: str):
 @app.get("/api/status")
 def status():
     diff = compute_diff() if BOOKS_DIR.exists() else {"new": [], "changed": [], "removed": []}
-    llm = ollama_available()
+    llm = llm_available()
     return {
         "books_dir": str(BOOKS_DIR),
         "books_dir_exists": BOOKS_DIR.exists(),
@@ -138,7 +139,8 @@ def status():
         "db": store.stats(),
         "pending": {"new": len(diff["new"]), "changed": len(diff["changed"]), "removed": len(diff["removed"])},
         "ingestion": JOB.status,
-        "llm": {"available": llm["ok"], "model": OLLAMA_MODEL, "models": llm.get("models", [])},
+        "llm": {"available": llm["available"], "error": llm["error"],
+                "base_url": LLM_BASE_URL, "model": LLM_MODEL},
     }
 
 

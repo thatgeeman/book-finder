@@ -18,7 +18,9 @@ DEFAULTS = {
     "host": "127.0.0.1",
     "port": 8181,
     "allow_remote": False,
-    "ollama": {"url": "http://localhost:11434", "model": "llama3.2"},
+    # Any OpenAI-compatible chat endpoint (OpenAI, OpenRouter, vLLM, LM Studio,
+    # Ollama at http://localhost:11434/v1, ...). Empty key means unconfigured.
+    "llm": {"base_url": "https://api.openai.com/v1", "api_key": "", "model": "gpt-4o-mini"},
 }
 
 
@@ -46,13 +48,14 @@ def _load_file_settings() -> dict:
 
 def _resolve() -> dict:
     cfg = {**DEFAULTS, **_load_file_settings()}
-    cfg["ollama"] = {**DEFAULTS["ollama"], **(cfg.get("ollama") or {})}
+    cfg["llm"] = {**DEFAULTS["llm"], **(cfg.get("llm") or {})}
     for key, env in (
         ("books_dir", "BOOKS_DIR"),
         ("embedding_model", "EMBEDDING_MODEL"),
         ("host", "HOST"),
-        ("ollama.url", "OLLAMA_URL"),
-        ("ollama.model", "OLLAMA_MODEL"),
+        ("llm.base_url", "LLM_BASE_URL"),
+        ("llm.api_key", "LLM_API_KEY"),
+        ("llm.model", "LLM_MODEL"),
     ):
         val = os.environ.get(env)
         if val:
@@ -89,8 +92,9 @@ HOST = _CFG["host"]
 PORT = int(_CFG["port"])
 ALLOW_REMOTE = bool(_CFG["allow_remote"])
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
-OLLAMA_URL = _CFG["ollama"]["url"]
-OLLAMA_MODEL = _CFG["ollama"]["model"]
+LLM_BASE_URL = _CFG["llm"]["base_url"]
+LLM_API_KEY = _CFG["llm"]["api_key"] or os.environ.get("OPENAI_API_KEY", "")
+LLM_MODEL = _CFG["llm"]["model"]
 
 BOOK_EXTENSIONS = {".pdf", ".epub"}
 
