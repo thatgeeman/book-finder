@@ -90,6 +90,10 @@ function go(d){ const np = page + d;
   if (np < 0 || np * PER >= total) return;
   page = np; loadList(); }
 
+function topicChips(topics){
+  return (topics||[]).map(t =>
+    `<span class="tag" style="font-size:11px;cursor:default">${esc(t)}</span>`).join(" ");
+}
 function searchCard(s){
   const groups = (s.results && s.results.groups) || [];
   const rows = groups.map(g => {
@@ -102,6 +106,7 @@ function searchCard(s){
   return `<div class="card">
     <div class="q">${esc(s.query)}</div>
     <div class="meta">${fmtTs(s.ts)} · k=${s.k} · ${s.chunks_searched.toLocaleString()} chunks · ${s.ms} ms <span class="cached">· stored</span></div>
+    <div style="margin-top:6px">${topicChips(s.topics)}</div>
     ${s.books.length ? `<div class="books">top books: ${esc(s.books.filter(Boolean).slice(0,4).join(" · "))}</div>` : ""}
     <details class="rsl"><summary>show stored results (${s.chapters || 0} chapters)</summary>${rows || "<div class='meta'>no results were stored</div>"}</details>
   </div>`;
@@ -112,6 +117,7 @@ function planCard(p){
     <summary>
       <div class="q">${esc(p.query)}</div>
       <div class="meta">${fmtTs(p.ts)} · ${esc(p.model)} · ${p.latency_ms ? p.latency_ms+" ms" : ""} <span class="cached">· stored plan</span></div>
+      <div style="margin-top:4px">${topicChips(p.topics)}</div>
       <div class="meta" style="margin-top:4px">${esc(preview.slice(0, 110))}…</div>
     </summary>
     <div class="plan">${esc(p.plan || "")}</div>

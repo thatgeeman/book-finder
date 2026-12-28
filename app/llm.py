@@ -121,7 +121,8 @@ def _log(entry: dict) -> None:
         pass
 
 
-def reading_plan(query: str, groups: list[dict], chunks_count: int | None = None) -> str | None:
+def reading_plan(query: str, groups: list[dict], chunks_count: int | None = None,
+                 topics: list[str] | None = None) -> str | None:
     system = load_system_prompt()
     refs_text, num_refs = _format_references(groups)
     user = f"Topic: {query}\n\nReferences, grouped by book:\n\n{refs_text}"
@@ -136,6 +137,7 @@ def reading_plan(query: str, groups: list[dict], chunks_count: int | None = None
         "query": query,
         "num_refs": num_refs,
         "chunks_count": chunks_count,
+        "topics": topics or [],
         "user_message": user,
     }
     t0 = time.time()

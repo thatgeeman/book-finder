@@ -346,6 +346,7 @@ class IngestionJob:
             store.rebuild_vector_cache()
             try:
                 store.refresh_tag_corpus()
+                store.refresh_topic_vocabulary()
             except Exception:
                 pass
             if st["state"] == "running":

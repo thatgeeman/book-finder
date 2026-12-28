@@ -86,7 +86,16 @@ def startup():
             except Exception:
                 pass
 
+    def refresh_vocab_and_topic_backfill():
+        try:
+            if not store._top_vocabulary():
+                store.refresh_topic_vocabulary()
+            store.backfill_query_topics()
+        except Exception:
+            pass
+
     threading.Thread(target=backfill_book_tags, daemon=True).start()
+    threading.Thread(target=refresh_vocab_and_topic_backfill, daemon=True).start()
 
 
 def _serve_with_token(filename: str) -> HTMLResponse:
@@ -265,7 +274,9 @@ def api_search(q: str = Query(..., min_length=1), k: int = Query(12, ge=1, le=50
         out["chunks_searched"] = chunks_now
     else:
         out = search(q, k=k)
-        store.upsert_search(q, k, out["ms"], chunks_now, out)
+        fallback = store.book_tags_by_id(out["groups"][0]["book_id"]) if out.get("groups") else []
+        out["topics"] = store.topics_for_query(q, fallback)
+        store.upsert_search(q, k, out["ms"], chunks_now, out, topics=out["topics"])
         out["cached"] = False
 
     if llm and out.get("groups"):
@@ -276,7 +287,8 @@ def api_search(q: str = Query(..., min_length=1), k: int = Query(12, ge=1, le=50
             out["reading_plan"] = plan
             out["plan_cached"] = True
         else:
-            out["reading_plan"] = reading_plan(q, out["groups"], chunks_now)
+            out["reading_plan"] = reading_plan(
+                q, out["groups"], chunks_now, topics=out.get("topics", []))
     return out
 
 
