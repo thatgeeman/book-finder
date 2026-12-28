@@ -27,10 +27,12 @@ from .config import (
 from .extractor import extract_book
 
 _model = None
+_embed_models: list = []
 _model_lock = threading.Lock()
 
 
 def get_embedding_model():
+    """Single shared instance for the query path (search)."""
     global _model
     with _model_lock:
         if _model is None:
@@ -40,20 +42,35 @@ def get_embedding_model():
         return _model
 
 
-def embed_texts(texts: list[str]) -> np.ndarray:
-    model = get_embedding_model()
-    vecs = list(model.embed(texts, batch_size=64))
-    mat = np.asarray(vecs, dtype=np.float32)
+def _get_embed_model(idx: int):
+    """Dedicated model per ingestion embedder thread. fastembed sessions are
+    not thread-safe, so each parallel embedder gets its own instance."""
+    global _embed_models
+    with _model_lock:
+        while len(_embed_models) <= idx:
+            from fastembed import TextEmbedding
+
+            _embed_models.append(TextEmbedding(model_name=EMBEDDING_MODEL))
+        return _embed_models[idx]
+
+
+def _normalize(mat: np.ndarray) -> np.ndarray:
     norms = np.linalg.norm(mat, axis=1, keepdims=True)
     norms[norms == 0] = 1.0
     return mat / norms
 
 
+def embed_texts(texts: list[str], model_idx: int = 0) -> np.ndarray:
+    # Dedicated per-embedder instance; kept separate from the query-path model
+    # so concurrent search and ingestion never share a fastembed session.
+    model = _get_embed_model(model_idx)
+    return _normalize(np.asarray(list(model.embed(texts, batch_size=64)), dtype=np.float32))
+
+
 def embed_query(text: str) -> np.ndarray:
     model = get_embedding_model()
     vec = np.asarray(list(model.query_embed([text]))[0], dtype=np.float32)
-    n = np.linalg.norm(vec)
-    return vec / (n or 1.0)
+    return _normalize(vec.reshape(1, -1))[0]
 
 
 # ---------------------------------------------------------------------------
@@ -178,8 +195,10 @@ class _PriorityPicker:
         return nxt
 
 
-def _embed_and_store(rel: str, mtime: float, size: int, book) -> None:
-    """Owner-thread only: embed a book's chunks and commit in one transaction."""
+def _embed_and_store(rel: str, mtime: float, size: int, book, model_idx: int = 0) -> None:
+    """Embed a book's chunks and commit in one transaction. Safe to call from
+    multiple embedder threads: each opens its own SQLite connection (WAL
+    serializes the brief writes) and uses its own fastembed session."""
     with store.connect() as conn:
         if book.chunks:
             from .text_utils import book_tags
@@ -193,7 +212,8 @@ def _embed_and_store(rel: str, mtime: float, size: int, book) -> None:
             # untouched for snippets.
             header = book.title[:80]
             vectors = embed_texts(
-                [f"{header} > {c.chapter}\n\n{c.text}" for c in book.chunks]
+                [f"{header} > {c.chapter}\n\n{c.text}" for c in book.chunks],
+                model_idx=model_idx,
             )
             store.save_book(conn, rel, mtime, size, book, vectors)
             store.dequeue(rel, conn)
@@ -236,8 +256,9 @@ def _extract_worker(rel: str):
 
 # macOS defaults to spawn, whose children re-import __main__ — under uvicorn
 # that hangs the pool at startup. fork children inherit the already-imported
-# extractor and touch nothing shared (only the owner thread writes to SQLite),
-# so fork is the safe context everywhere on POSIX.
+# extractor and touch nothing shared (SQLite writes happen only in the owner
+# process's embedder threads, never in these children), so fork is the safe
+# context everywhere on POSIX.
 _MP_CONTEXT = mp.get_context("fork") if os.name == "posix" else None
 
 
@@ -260,6 +281,7 @@ class IngestionJob:
             "missing": 0,
             "moved": 0,
             "current": [],
+            "embedding": [],
             "started_at": None,
             "finished_at": None,
             "errors": [],
@@ -325,6 +347,7 @@ class IngestionJob:
 
     def _run_one_batch(self, full: bool):
         st = self.status
+        status_lock = threading.Lock()  # guards st from embedder threads
 
         store.init_db()
         # model changed -> everything must be re-embedded
@@ -362,9 +385,10 @@ class IngestionJob:
         st["moved"] = len(moved)
 
         def handle_error(rel: str, path, exc: Exception):
-            st["failed"] += 1
-            st["errors"].append({"book": rel, "error": f"{type(exc).__name__}: {exc}"[:300]})
-            st["errors"] = st["errors"][-50:]
+            with status_lock:
+                st["failed"] += 1
+                st["errors"].append({"book": rel, "error": f"{type(exc).__name__}: {exc}"[:300]})
+                st["errors"] = st["errors"][-50:]
             try:
                 fs = path.stat()
                 with store.connect() as conn:
@@ -395,11 +419,11 @@ class IngestionJob:
                     handle_error(rel, path, e)
                 st["done"] += 1
         else:
-            # parallel path: a dispatcher thread keeps the process pool
-            # saturated (refills on every completion immediately, bounded
-            # by a backpressure-capped result queue), while the owner
-            # thread streams results and embeds serially without ever
-            # blocking dispatch — extraction no longer idles during embeds.
+            # parallel path: a dispatcher thread keeps the extraction process
+            # pool saturated (refills on every completion, bounded by a
+            # backpressure-capped result queue), while a pool of embedder
+            # threads (ingest.embed_workers) drains that queue and embeds in
+            # parallel. Neither phase idles waiting on the other.
             import queue as qu
 
             result_q: qu.Queue = qu.Queue(maxsize=workers * 2)
@@ -439,14 +463,17 @@ class IngestionJob:
             dispatch_thread = threading.Thread(target=dispatcher, daemon=True)
             dispatch_thread.start()
 
-            # owner: stream completed extractions into embed+store
-            try:
+            # embedder pool: N threads drain the result queue in parallel,
+            # each with its own fastembed session and SQLite connection.
+            # Embedding (CPU/IO bound) no longer serializes behind one thread.
+            embed_workers = max(1, config.INGEST_EMBED_WORKERS)
+
+            def embedder(idx: int) -> None:
                 while True:
                     if self._stop.is_set():
-                        st["state"] = "stopped"
-                        break
+                        return
                     if dispatch_done.is_set() and result_q.empty():
-                        break
+                        return
                     try:
                         rel, fut = result_q.get(timeout=0.5)
                     except qu.Empty:
@@ -454,13 +481,28 @@ class IngestionJob:
                     path = BOOKS_DIR / rel
                     try:
                         rel_, mtime, size, _fmt, book = fut.result()
-                        _embed_and_store(rel_, mtime, size, book)
-                        st["ok"] += 1
+                        with status_lock:
+                            st["embedding"].append(rel)  # slow phase; UI-visible
+                        _embed_and_store(rel_, mtime, size, book, model_idx=idx)
+                        with status_lock:
+                            st["ok"] += 1
                     except Exception as e:
                         handle_error(rel, path, e)
-                    st["done"] += 1
-            finally:
-                dispatch_thread.join(timeout=5)
+                    finally:
+                        with status_lock:
+                            if rel in st["embedding"]:
+                                st["embedding"].remove(rel)
+                            st["done"] += 1
+
+            embed_threads = [
+                threading.Thread(target=embedder, args=(i,), daemon=True)
+                for i in range(embed_workers)
+            ]
+            for t in embed_threads:
+                t.start()
+            for t in embed_threads:
+                t.join()
+            dispatch_thread.join(timeout=5)
 
             # per-batch cleanup only; heavy caches rebuild once at run end
             if st["state"] == "running":

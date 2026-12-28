@@ -28,6 +28,11 @@ allow_remote: false
 # 1 disables parallelism. Sensible range: 1-8.
 ingest:
   workers: 2
+  # parallel embedding threads. Each holds its own ONNX session (~150 MB RAM).
+  # A single session already uses several CPU threads internally, so on a
+  # CPU-saturated machine setting this to 1 avoids oversubscription; raise it
+  # on multi-core machines to embed several books at once.
+  embed_workers: 2
   # when a batch finishes and new books appeared meanwhile, the same run
   # chains the next batch automatically until the diff is empty
   chain: true

@@ -63,9 +63,16 @@ book is marked with `status='error'`.
 Work is a pipeline rather than strictly book-at-a-time: a **dispatcher
 thread** keeps `ingest.workers` extraction **processes** saturated, refilling
 on every completion immediately into a backpressure-capped bounded queue
-(2x workers buffered results), while the single owner thread streams those
-results and embeds serially — so neither the extractor pool nor the embedder
-ever waits on the other phase. Processes are
+(2x workers buffered results), while a pool of **embedder threads**
+(`ingest.embed_workers`, default 2 — each with its own ONNX session, since
+fastembed sessions are not thread-safe) drains that queue and embeds books in
+parallel. Neither phase idles waiting on the other.
+
+Caveat: a single ONNX session already uses several CPU threads internally, so
+on a CPU-saturated machine raising `embed_workers` adds memory without much
+throughput; set it to 1 there. On multi-core machines it embeds several books
+at once. SQLite stays safe because each embedder commits in its own WAL
+connection and writes are brief and serialized by the engine. Processes are
 used, not threads, because text cleaning is CPU-bound Python and threads would
 not parallelize it; the process pool is bounded to `workers` books in flight,
 so memory stays flat regardless of library size. All database writes happen on

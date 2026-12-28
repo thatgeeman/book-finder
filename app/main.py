@@ -284,6 +284,7 @@ def ingest_status():
     except OSError:
         pass
     status["current_detail"] = detail
+    status["embed_workers"] = _config.INGEST_EMBED_WORKERS
     return status
 
 

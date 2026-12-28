@@ -162,12 +162,17 @@ async function refreshProcessing(){
   try {
     const st = await (await fetch("/api/ingest/status")).json();
     const det = st.current_detail || [];
+    const embList = st.embedding || [];
     const running = st.state === "running";
     $("proc").style.display = (running || st.state === "stopped") ? "block" : "none";
+    const active = det.length + embList.length;
     $("procsum").textContent = running
-      ? `${st.done}/${st.total} books · ${st.workers} workers`
+      ? `${st.done}/${st.total} books · ${active} active · ${st.workers} extract / ${(st.embed_workers || 1)} embed`
       : (st.state === "stopped" ? `stopped at ${st.done}/${st.total}` : "idle");
     const globalPct = st.total ? Math.round(100 * st.done / st.total) : 0;
+    const embRows = embList.map(rel => `<div class="row"><span class="t">${esc(rel.split("/").pop())}</span>
+        <span class="meta" style="color:var(--accent)">embedding…</span>
+        <span class="path">${esc(rel)}</span></div>`).join("");
     const bars = det.map(d => {
       const pct = d.pct == null ? "…" : d.pct + "%";
       return `<div class="row"><span class="t">${esc(d.rel.split("/").pop())}</span>
@@ -179,7 +184,7 @@ async function refreshProcessing(){
       ? `<div class="row grey"><span class="meta">✓ ${st.done} of ${st.total} books ingested this run (${globalPct}%)</span>
          <div class="mini-track"><div class="mini-fill" style="width:${globalPct}%"></div></div></div>`
       : "";
-    $("processing").innerHTML = bars + summary ||
+    $("processing").innerHTML = embRows + bars + summary ||
       `<div class="sub">nothing processing right now.</div>`;
   } catch(e){}
 }
