@@ -18,7 +18,7 @@ to **Done** as they land; keep this file current with the code.
       built-in page-deep-linkable viewer)
 - [ ] Faster ingestion on Apple Silicon: onnxruntime CoreML execution provider
       for embeddings (huge first-run speedup vs. CPU)
-- [ ] Optional cross-encoder rerank over the 48-chunk pool (single scoring hook
+- [ ] Optional cross-encoder rerank over the fused pool (single scoring hook
       in `search.py`), behind a config flag
 - [ ] `exclude`=None + per-book `include=False` toggle persisted in the DB
       (hide a book from results without deleting its index)
@@ -28,6 +28,18 @@ to **Done** as they land; keep this file current with the code.
 
 ## Done
 
+- [x] Agentic learning-path planner (`llm=1`): question → LLM plans
+      prerequisite concepts in dependency order (accounting for what the
+      reader already knows) → embedding retrieval per concept (no chapter
+      cap) → LLM synthesizes a cited, dependency-ordered path that skips
+      known material. Concept decomposition shown in the UI; plans cached
+      with `plan_meta` (concepts + known topics); reasoning-model empty-reply
+      retry; single-pass plan kept as fallback
+- [x] Hybrid retrieval: BM25 (SQLite FTS5, trigger-synced) fused with vector
+      search via reciprocal rank fusion; LLM query rewriting (when an
+      endpoint is configured) contributes extra ranking variants;
+      front-matter chapters (index/TOC/glossary/…) demoted so term-frequency
+      boilerplate cannot win
 - [x] History: `searches` + `plans` tables (dual-written with JSONL), repeat
       queries served cached (`cached:true`) — index-size-guarded so ingestion
       invalidates; `/history` with tag cloud, tabs and 5-per-page pagination
@@ -77,9 +89,6 @@ to **Done** as they land; keep this file current with the code.
       call log at `<rag_dir>/logs/reading_plans.jsonl`
 
 ## Later / ideas
-
-- [ ] Downweight boilerplate chapters (table of contents, index, glossary,
-      copyright, contributing) that currently win relevance on short queries
 
 - [x] Continuous dispatch pipeline: dispatcher thread keeps extraction pool
       saturated (bounded result queue with backpressure); a pool of embedder

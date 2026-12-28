@@ -6,15 +6,15 @@
 
 Semantic, **chapter-level** search over a local library of PDF and EPUB books — running entirely on your own machine. No cloud, no API keys required for search, no telemetry.
 
-Ask *"which chapter of which book covers breadth-first search?"* and get back the exact book, chapter, and page range with a matching excerpt — ranked by meaning, not keywords. Optionally wire in a local LLM and it will turn those results into a reading plan: where to start, what to read next, and which prerequisites you're missing.
+Ask *"which chapter of which book covers breadth-first search?"* and get back the exact book, chapter, and page range with a matching excerpt — ranked by meaning and by exact terms together (hybrid semantic + BM25 retrieval, fused with reciprocal rank fusion). Optionally wire in an LLM and it goes further: it rewrites your query into related phrasings, works out the prerequisite concepts you're missing, retrieves chapters for each, and assembles a dependency-ordered reading path that skips what you already know.
 
 ## Why book-finder
 
 - **Chapter-level, not file-level.** Indexing uses each PDF's table of contents and EPUB headings, so a result points to the exact chapter and page range — not "some 900-page PDF that might mention it."
 - **Private and local-first.** Embeddings run on-device via ONNX. Your books never leave your machine, and search works fully offline. The index lives *inside* your library folder, so a synced Drive/Dropbox/iCloud folder hands you a ready index on every device.
-- **Fast where it counts.** A warm search over tens of thousands of chunks returns in milliseconds, and repeat queries are served from a result cache that invalidates itself the moment the index changes. Re-syncing only re-processes books you added or changed.
+- **Fast where it counts.** A warm search over tens of thousands of chunks returns in milliseconds: one BLAS call for the semantic side, a BM25 index for the lexical side, fused with reciprocal rank fusion. Repeat queries are served from a result cache that invalidates itself the moment the index changes. Re-syncing only re-processes books you added or changed.
 - **Scales its own workload.** Extraction runs across worker processes with backpressure; the database stays single-writer, so indexing in the background never corrupts or blocks your searches.
-- **Optional AI reading plans.** Point it at any OpenAI-compatible endpoint — OpenAI, OpenRouter, or a local Ollama / LM Studio — for synthesized reading plans. Search is fully functional without it.
+- **Optional AI reading plans.** Point it at any OpenAI-compatible endpoint — OpenAI, OpenRouter, or a local Ollama / LM Studio — and it plans a prerequisite-aware reading path: what you need to learn, in which order, skipping what you already know. Search is fully functional without it.
 - **Boring on purpose.** Plain SQLite + NumPy, a single-page UI with no build step, and a config file you can read in one sitting.
 
 ## Requirements
@@ -56,7 +56,7 @@ details box with the HTTP status, latency, model reply, or the full error body.
 | `embedding_model` | `BAAI/bge-small-en-v1.5` | Changing forces a full re-index |
 | `host` / `port` | `127.0.0.1` / `8181` | Web server binding (no authentication) |
 | `ingest.workers` | 2 | Parallel extraction processes (1 = serial) |
-| `llm.base_url` / `llm.api_key` / `llm.model` | OpenAI / empty / `gpt-4o-mini` | Optional reading-plan generation |
+| `llm.base_url` / `llm.api_key` / `llm.model` | OpenAI / empty / `gpt-4o-mini` | Optional agentic reading-path planner |
 
 Every key can also be overridden with an environment variable (`BOOKS_DIR`,
 `RAG_DIR`, `EMBEDDING_MODEL`, `HOST`, `PORT`, `ALLOW_REMOTE`, `LLM_BASE_URL`,
@@ -80,10 +80,13 @@ To keep using a local Ollama model for plans, set
 3. **Search** — the query is embedded, cosine-similar chunks are aggregated
    per chapter with title-based boosting and per-book diversification, and
    the top chapters are returned with excerpts.
-4. **Reading plan (optional)** — the top chapters are passed to any
-   OpenAI-compatible chat endpoint with an editable system prompt
-   (`prompts/reading_plan.system.txt`); every call is logged as JSONL under
-   `<rag_dir>/logs/`.
+4. **Reading plan (optional)** — with the LLM enabled, a two-call
+   agentic pipeline turns your question into a learning path: the model
+   first plans the prerequisite concepts you still need (given your stated
+   background), each concept is retrieved with the same embedding search,
+   and a second model call synthesizes a dependency-ordered, cited path.
+   Prompts are editable text files under `prompts/`; every call is logged
+   as JSONL under `<rag_dir>/logs/`.
 
 The index is just two files (`books.db`, `vectors.npz`). Hidden directories
 are never scanned, so the index file itself is never ingested. Avoid running
@@ -126,7 +129,8 @@ served from disk, so browser refresh picks up HTML/JS edits):
 ```
 
 ```bash
-BOOKS_DIR=/path/to/fixture-library RAG_DIR=/tmp/.rag-test \
+.venv/bin/python tests/make_fixtures.py /tmp/bf-fixtures   # one-time
+BOOKS_DIR=/tmp/bf-fixtures RAG_DIR=/tmp/.rag-test \
   .venv/bin/python tests/smoke_test.py
 ```
 

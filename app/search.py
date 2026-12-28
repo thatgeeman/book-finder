@@ -1,4 +1,17 @@
-"""Semantic search over ingested book chapters."""
+"""Hybrid semantic + lexical search over ingested book chapters.
+
+Two retrieval sides, fused per chapter with Reciprocal Rank Fusion:
+
+- vector: query embedding scored against the whole matrix (one BLAS call),
+  top chunks aggregated per chapter;
+- lexical: BM25 over the FTS5 index of the same chunks (exact terms,
+  acronyms, rare words that embeddings blur).
+
+An optional list of LLM-rewritten query variants contributes additional
+ranking lists to the fusion. Display scores stay the raw vector similarity
+(lexically-only hits are scored exactly against the matrix), so fusion
+changes ordering without changing what the score means.
+"""
 from __future__ import annotations
 
 import re
@@ -6,10 +19,25 @@ import time
 
 import numpy as np
 
+from . import store
 from .ingest import embed_query
 from .store import load_vectors
 
 CHUNK_POOL = 48  # raw vectors pulled per query before chapter aggregation
+RRF_K = 60       # standard reciprocal-rank-fusion constant
+
+# Front-matter / back-matter chapters repeat every topic word (term frequency
+# makes BM25 love them) without teaching anything. Demoted, not removed: an
+# explicit query for one still surfaces it when nothing better exists.
+_BOILERPLATE = (
+    "index", "table of contents", "contents", "glossary", "bibliography",
+    "references", "symbols", "abbreviations", "copyright", "contributors",
+    "acknowledg", "preface", "foreword", "about the author", "about this book",
+)
+
+
+def _is_boilerplate(chapter: str) -> bool:
+    return (chapter or "").strip().lower().startswith(_BOILERPLATE)
 
 
 def _tokens(q: str) -> list[str]:
@@ -18,20 +46,23 @@ def _tokens(q: str) -> list[str]:
     return tokenize(q, drop_stopwords=False, min_len=2)
 
 
-def search(query: str, k: int = 12) -> dict:
-    t0 = time.time()
-    mat, meta = load_vectors()
-    if mat.shape[0] == 0:
-        return {"results": [], "ms": 0, "chunks_searched": 0}
+def _search_tokens(q: str) -> list[str]:
+    from .text_utils import tokenize
 
-    qvec = embed_query(query)
+    return tokenize(q, drop_stopwords=True, min_len=2)
+
+
+def _vector_rank(qvec: np.ndarray, mat: np.ndarray, meta: list[dict],
+                 qtoks: list[str], info: dict, chunk_ids: dict,
+                 best_sim: dict, mentions: dict) -> list[tuple]:
+    """One vector ranking: pool the top chunks, aggregate per chapter, apply
+    the title-keyword boost, return chapter keys best-first."""
     sims = mat @ qvec
     pool_n = min(CHUNK_POOL, len(sims))
     top_idx = np.argpartition(-sims, pool_n - 1)[:pool_n]
     top_idx = top_idx[np.argsort(-sims[top_idx])]
 
-    qtoks = _tokens(query)
-    chapters: dict[tuple, dict] = {}
+    ranked: dict[tuple, float] = {}
     for i in top_idx:
         m = meta[int(i)]
         score = float(sims[int(i)])
@@ -40,10 +71,10 @@ def search(query: str, k: int = 12) -> dict:
         if qtoks and hits:
             score += 0.10 * (hits / len(qtoks))  # title/chapter keyword boost
         key = (m["bid"], m["chapter"])
-        entry = chapters.get(key)
-        if entry is None:
-            snippet = re.sub(r"\s+", " ", m["text"]).strip()
-            chapters[key] = {
+        if score > ranked.get(key, -1.0):
+            ranked[key] = score
+        if key not in info:
+            info[key] = {
                 "book_id": m["bid"],
                 "book_title": m["title"],
                 "authors": m["authors"],
@@ -52,25 +83,102 @@ def search(query: str, k: int = 12) -> dict:
                 "chapter": m["chapter"],
                 "page_start": m["page_start"],
                 "page_end": m["page_end"],
-                "score": score,
-                "snippet": snippet[:420],
+                "snippet": re.sub(r"\s+", " ", m["text"]).strip()[:420],
             }
-        elif score > entry["score"]:
-            entry["score"] = score
-        chapters[key]["mentions"] = chapters[key].get("mentions", 0) + 1
+            chunk_ids[key] = []
+        chunk_ids[key].append(int(i))
+        prev = best_sim.get(key)
+        if prev is None or float(sims[int(i)]) > prev:
+            best_sim[key] = float(sims[int(i)])
+        mentions[key] = mentions.get(key, 0) + 1
+    return sorted(ranked, key=lambda k: -ranked[k])
 
-    results = sorted(chapters.values(), key=lambda r: -r["score"])
+
+def _lexical_rank(query: str, info: dict, chunk_ids: dict) -> list[tuple]:
+    """One BM25 ranking, chapter keys best-first (first chunk seen wins the
+    rank; a chapter appearing in several chunks is listed once)."""
+    rows = store.lexical_rank(_search_tokens(query))
+    seen: set[tuple] = set()
+    ranking: list[tuple] = []
+    for r in rows:
+        key = (r["book_id"], r["chapter"])
+        if key in seen:
+            continue
+        seen.add(key)
+        ranking.append(key)
+        if key not in info:
+            info[key] = {
+                "book_id": r["book_id"],
+                "book_title": r["title"],
+                "authors": r["authors"],
+                "format": r["format"],
+                "rel_path": r["rel_path"],
+                "chapter": r["chapter"],
+                "page_start": r["page_start"],
+                "page_end": r["page_end"],
+                "snippet": r["snippet"],
+            }
+            chunk_ids[key] = []
+        chunk_ids[key].append(r["chunk_id"])
+    return ranking
+
+
+def search(query: str, k: int = 12, rewrites: list[str] | None = None) -> dict:
+    t0 = time.time()
+    mat, meta = load_vectors()
+    if mat.shape[0] == 0:
+        return {"results": [], "ms": 0, "chunks_searched": 0}
+
+    queries = [query] + [r for r in (rewrites or [])
+                         if r and r.strip() and r != query]
+    qvecs = [embed_query(q) for q in queries]
+    qtoks = _tokens(query)
+
+    rankings: list[list[tuple]] = []
+    info: dict[tuple, dict] = {}
+    chunk_ids: dict[tuple, list[int]] = {}
+    best_sim: dict[tuple, float] = {}
+    mentions: dict[tuple, int] = {}
+    for q, qvec in zip(queries, qvecs):
+        rankings.append(_vector_rank(qvec, mat, meta, qtoks, info,
+                                     chunk_ids, best_sim, mentions))
+        rankings.append(_lexical_rank(q, info, chunk_ids))
+
+    # Reciprocal Rank Fusion across all ranking lists
+    fused: dict[tuple, float] = {}
+    for ranking in rankings:
+        for rank, key in enumerate(ranking, 1):
+            fused[key] = fused.get(key, 0.0) + 1.0 / (RRF_K + rank)
+    for key, score in fused.items():
+        if _is_boilerplate(info[key]["chapter"]):
+            fused[key] = score * 0.25
+    ordered = sorted(fused, key=lambda key: -fused[key])
+
     # diversity: at most 4 chapters per book so other books stay visible
     per_book: dict[int, int] = {}
-    diverse = []
-    for r in results:
+    diverse: list[tuple] = []
+    for key in ordered:
+        r = info[key]
         if per_book.get(r["book_id"], 0) >= 4:
             continue
         per_book[r["book_id"]] = per_book.get(r["book_id"], 0) + 1
-        r["mentions"] = r.get("mentions", 1)
-        diverse.append(r)
+        diverse.append(key)
+
+    results = []
+    for key in diverse[:k]:
+        r = dict(info[key])
+        r["mentions"] = mentions.get(key, 1)
+        if key in best_sim:
+            r["score"] = best_sim[key]
+        else:
+            # lexical-only hit: score it exactly against every query variant
+            ids = chunk_ids.get(key) or []
+            r["score"] = (max(float((mat[ids] @ qv).max()) for qv in qvecs)
+                          if ids else 0.0)
+        results.append(r)
+
     groups: dict[int, dict] = {}
-    for r in diverse[:k]:  # already score-sorted and capped at 4/book
+    for r in results:
         g = groups.get(r["book_id"])
         if g is None:
             g = groups[r["book_id"]] = {
@@ -82,19 +190,17 @@ def search(query: str, k: int = 12) -> dict:
                 "best_score": r["score"],
                 "chapters": [],
             }
-        g["chapters"].append(
-            {
-                "chapter": r["chapter"],
-                "page_start": r["page_start"],
-                "page_end": r["page_end"],
-                "score": r["score"],
-                "snippet": r["snippet"],
-                "mentions": r["mentions"],
-            }
-        )
+        g["chapters"].append({
+            "chapter": r["chapter"],
+            "page_start": r["page_start"],
+            "page_end": r["page_end"],
+            "score": r["score"],
+            "snippet": r["snippet"],
+            "mentions": r["mentions"],
+        })
 
     return {
-        "results": diverse[:k],
+        "results": results,
         "groups": list(groups.values()),
         "ms": round((time.time() - t0) * 1000),
         "chunks_searched": int(mat.shape[0]),

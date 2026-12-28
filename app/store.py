@@ -36,6 +36,23 @@ CREATE TABLE IF NOT EXISTS chunks(
   text TEXT, embedding BLOB
 );
 CREATE INDEX IF NOT EXISTS idx_chunks_book ON chunks(book_id);
+-- Lexical (BM25) side of hybrid search. External-content FTS5 table over
+-- chunks.text, kept in sync by triggers; one-time backfill in init_db.
+CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
+  text, content='chunks', content_rowid='id'
+);
+CREATE TRIGGER IF NOT EXISTS chunks_fts_ai AFTER INSERT ON chunks BEGIN
+  INSERT INTO chunks_fts(rowid, text) VALUES (new.id, new.text);
+END;
+CREATE TRIGGER IF NOT EXISTS chunks_fts_ad AFTER DELETE ON chunks BEGIN
+  INSERT INTO chunks_fts(chunks_fts, rowid, text)
+    VALUES ('delete', old.id, old.text);
+END;
+CREATE TRIGGER IF NOT EXISTS chunks_fts_au AFTER UPDATE ON chunks BEGIN
+  INSERT INTO chunks_fts(chunks_fts, rowid, text)
+    VALUES ('delete', old.id, old.text);
+  INSERT INTO chunks_fts(rowid, text) VALUES (new.id, new.text);
+END;
 CREATE TABLE IF NOT EXISTS plans(
   id INTEGER PRIMARY KEY,
   ts TEXT NOT NULL,
@@ -47,7 +64,8 @@ CREATE TABLE IF NOT EXISTS plans(
   ok INTEGER DEFAULT 0,
   latency_ms INTEGER,
   error TEXT,
-  usage TEXT
+  usage TEXT,
+  plan_meta TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_plans_ts ON plans(ts);
 CREATE TABLE IF NOT EXISTS searches(
@@ -84,6 +102,8 @@ def init_db():
         plan_cols = {r["name"] for r in conn.execute("PRAGMA table_info(plans)").fetchall()}
         if "chunks_count" not in plan_cols:
             conn.execute("ALTER TABLE plans ADD COLUMN chunks_count INTEGER")
+        if "plan_meta" not in plan_cols:
+            conn.execute("ALTER TABLE plans ADD COLUMN plan_meta TEXT")
         book_cols = {r["name"] for r in conn.execute("PRAGMA table_info(books)").fetchall()}
         if "tags" not in book_cols:
             conn.execute("ALTER TABLE books ADD COLUMN tags TEXT")
@@ -91,6 +111,13 @@ def init_db():
             cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
             if "topics" not in cols:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN topics TEXT")
+        # one-time FTS backfill: triggers only cover writes made after they
+        # existed, so databases created before the index need a rebuild
+        row = conn.execute("SELECT value FROM meta WHERE key='fts_built'").fetchone()
+        if not row:
+            conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')")
+            conn.execute(
+                "INSERT OR REPLACE INTO meta(key, value) VALUES ('fts_built', '1')")
 
 
 def normalize_query(q: str) -> str:
@@ -109,6 +136,35 @@ def stored_model() -> str | None:
     with connect() as conn:
         row = conn.execute("SELECT value FROM meta WHERE key='embedding_model'").fetchone()
         return row["value"] if row else None
+
+
+def lexical_rank(tokens: list[str], limit: int = 60) -> list[dict]:
+    """BM25-ranked chunks for a tokenized query, via the FTS5 index.
+
+    Returns dicts with chunk_id, book/chapter metadata and a snippet, best
+    match first; empty when there are no tokens or the index is not built.
+    SQLite's bm25() is more-negative-is-better, hence ORDER BY ... ASC.
+    """
+    if not tokens:
+        return []
+    match = " OR ".join('"' + t.replace('"', " ") + '"' for t in tokens)
+    try:
+        with connect() as conn:
+            rows = conn.execute(
+                """SELECT f.rowid AS chunk_id, f.s,
+                          c.book_id, c.chapter, c.page_start, c.page_end,
+                          b.title, b.authors, b.format, b.rel_path,
+                          substr(c.text, 1, 420) AS snippet
+                   FROM (SELECT rowid, bm25(chunks_fts) AS s FROM chunks_fts
+                         WHERE chunks_fts MATCH ? ORDER BY s LIMIT ?) f
+                   JOIN chunks c ON c.id = f.rowid
+                   JOIN books b ON b.id = c.book_id
+                   ORDER BY f.s ASC""",
+                (match, limit),
+            ).fetchall()
+    except sqlite3.OperationalError:
+        return []  # index not built yet on this database
+    return [dict(r) for r in rows]
 
 
 def set_model():
@@ -210,67 +266,53 @@ def restore_book(conn: sqlite3.Connection, rel_path: str):
 def save_plan(entry: dict) -> None:
     with connect() as conn:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(plans)").fetchall()}
-        if "chunks_count" in cols:
-            cols2 = {r["name"] for r in conn.execute("PRAGMA table_info(plans)").fetchall()}
-            if "topics" in cols2:
-                conn.execute(
-                    """INSERT INTO plans(ts, base_url, model, query, num_refs, user_message,
-                                         plan, ok, latency_ms, error, usage, chunks_count, topics)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (
-                        entry.get("ts", ""), entry.get("base_url", ""), entry.get("model", ""),
-                        entry.get("query", ""), entry.get("num_refs", 0),
-                        entry.get("user_message", ""), entry.get("plan"),
-                        1 if entry.get("ok") else 0, entry.get("latency_ms"),
-                        entry.get("error"),
-                        json.dumps(entry.get("usage")) if entry.get("usage") else None,
-                        entry.get("chunks_count"), json.dumps(entry.get("topics") or []),
-                    ),
-                )
-            else:
-                conn.execute(
-                    """INSERT INTO plans(ts, base_url, model, query, num_refs, user_message,
-                                         plan, ok, latency_ms, error, usage, chunks_count)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (
-                        entry.get("ts", ""), entry.get("base_url", ""), entry.get("model", ""),
-                        entry.get("query", ""), entry.get("num_refs", 0),
-                        entry.get("user_message", ""), entry.get("plan"),
-                        1 if entry.get("ok") else 0, entry.get("latency_ms"),
-                        entry.get("error"),
-                        json.dumps(entry.get("usage")) if entry.get("usage") else None,
-                        entry.get("chunks_count"),
-                    ),
-                )
-        else:
-            conn.execute(
-                """INSERT INTO plans(ts, base_url, model, query, num_refs, user_message,
-                                     plan, ok, latency_ms, error, usage)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    entry.get("ts", ""), entry.get("base_url", ""), entry.get("model", ""),
-                    entry.get("query", ""), entry.get("num_refs", 0),
-                    entry.get("user_message", ""), entry.get("plan"),
-                    1 if entry.get("ok") else 0, entry.get("latency_ms"),
-                    entry.get("error"),
-                    json.dumps(entry.get("usage")) if entry.get("usage") else None,
-                ),
-            )
+        values = {
+            "ts": entry.get("ts", ""),
+            "base_url": entry.get("base_url", ""),
+            "model": entry.get("model", ""),
+            "query": entry.get("query", ""),
+            "num_refs": entry.get("num_refs", 0),
+            "user_message": entry.get("user_message", ""),
+            "plan": entry.get("plan"),
+            "ok": 1 if entry.get("ok") else 0,
+            "latency_ms": entry.get("latency_ms"),
+            "error": entry.get("error"),
+            "usage": json.dumps(entry.get("usage")) if entry.get("usage") else None,
+            "chunks_count": entry.get("chunks_count"),
+            "topics": json.dumps(entry.get("topics") or []),
+            "plan_meta": (json.dumps(entry["plan_meta"], ensure_ascii=False)
+                          if entry.get("plan_meta") else None),
+        }
+        cols = [c for c in values if c in cols]
+        conn.execute(
+            f"INSERT INTO plans({', '.join(cols)}) "
+            f"VALUES ({', '.join('?' * len(cols))})",
+            tuple(values[c] for c in cols),
+        )
 
 
-def find_plan(query_norm: str, model: str, chunks_count: int) -> str | None:
+def find_plan(query_norm: str, model: str, chunks_count: int) -> dict | None:
     """Newest successful plan for the same normalized query, model, and index
     size. The index-size guard means a plan is never reused after books were
-    added or removed."""
+    added or removed. Returns {"plan": str, "meta": dict|None} or None."""
     with connect() as conn:
         row = conn.execute(
-            """SELECT plan FROM plans
-               WHERE ok=1 AND lower(trim(query))=lower(trim(?)) AND model=?
+            """SELECT plan, plan_meta FROM plans
+               WHERE ok=1 AND plan IS NOT NULL AND plan != ''
+                 AND lower(trim(query))=lower(trim(?)) AND model=?
                  AND chunks_count=?
                ORDER BY ts DESC LIMIT 1""",
             (query_norm, model, chunks_count),
         ).fetchone()
-    return row["plan"] if row else None
+    if not row:
+        return None
+    meta = None
+    if row["plan_meta"]:
+        try:
+            meta = json.loads(row["plan_meta"])
+        except (ValueError, TypeError):
+            meta = None
+    return {"plan": row["plan"], "meta": meta}
 
 
 def upsert_search(query: str, k: int, ms: int, chunks_searched: int, out: dict,

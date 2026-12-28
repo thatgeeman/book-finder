@@ -23,7 +23,7 @@ from .config import (
 from . import config as _config
 from . import settings as app_settings
 from .ingest import JOB, compute_diff, missing_suggestions
-from .llm import llm_available, reading_plan
+from .llm import llm_available
 from .search import search
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -311,22 +311,42 @@ def api_search(q: str = Query(..., min_length=1), k: int = Query(12, ge=1, le=50
         out = cached
         out["chunks_searched"] = chunks_now
     else:
-        out = search(q, k=k)
+        rewrites = []
+        if llm_available():
+            # LLM-backed query rewriting: extra retrieval variants fused into
+            # the ranking (no-op when the model returns nothing usable)
+            from .llm import rewrite_query
+            rewrites = rewrite_query(q)
+        out = search(q, k=k, rewrites=rewrites)
         fallback = store.book_tags_by_id(out["groups"][0]["book_id"]) if out.get("groups") else []
         out["topics"] = store.topics_for_query(q, fallback)
         store.upsert_search(q, k, out["ms"], chunks_now, out, topics=out["topics"])
         out["cached"] = False
 
     if llm and out.get("groups"):
-        # repeat query on an unchanged index: reuse the stored plan instead
-        # of re-invoking the model
-        plan = store.find_plan(qn, LLM_MODEL, chunks_now)
-        if plan:
-            out["reading_plan"] = plan
+        # repeat query on an unchanged index: reuse the stored plan instead of
+        # re-running the (multi-call) planning pipeline
+        cached_plan = store.find_plan(qn, LLM_MODEL, chunks_now)
+        if cached_plan:
+            out["reading_plan"] = cached_plan["plan"]
             out["plan_cached"] = True
+            meta = cached_plan.get("meta") or {}
+            if meta.get("concepts"):
+                out["plan_concepts"] = meta["concepts"]
+                out["plan_already_known"] = meta.get("already_known", [])
         else:
-            out["reading_plan"] = reading_plan(
-                q, out["groups"], chunks_now, topics=out.get("topics", []))
+            from .learning_path import build_learning_path
+            result = build_learning_path(q, chunks_count=chunks_now)
+            out["plan_concepts"] = [pc["concept"] for pc in result["per_concept"]]
+            out["plan_already_known"] = result["meta"].get("already_known", [])
+            plan = result["plan"]
+            if not plan:
+                # agentic synthesis failed; degrade to single-pass synthesis
+                # over the plain search results rather than showing nothing
+                from .llm import reading_plan
+                plan = reading_plan(q, out["groups"], chunks_now,
+                                    topics=out.get("topics", []))
+            out["reading_plan"] = plan
     return out
 
 

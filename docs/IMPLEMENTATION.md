@@ -13,7 +13,7 @@ flowchart LR
         C[("vectors.npz<br>derived cache")]
     end
     DB -->|"embed query,<br>cosine, aggregate"| R["Ranked chapters<br>with citations"]
-    R --> P["Optional LLM<br>reading plan"]
+    R -->|"optional"| P["LLM learning path:<br>plan concepts → retrieve<br>per concept → synthesize"]
 ```
 
 Key properties:
@@ -211,22 +211,35 @@ after receiving a partial sync from another device.
 
 ## Retrieval
 
-1. The query is embedded via fastembed's `query_embed`, which prepends the
-   BGE retrieval instruction prefix, and normalized.
-2. `matrix @ query` scores every chunk in one BLAS call. Brute force is
-   milliseconds at library scale; see *Performance*.
-3. The top 48 chunks are aggregated per (book, chapter): the best chunk
-   defines the chapter's score and excerpt, and extra pooled chunks increment
-   a `mentions` counter shown in the UI as supporting evidence.
-4. **Keyword boost:** results whose book or chapter title contains query
-   tokens get a bonus of `0.10 * (matched tokens / query tokens)`, so
-   exact-title hits rank above incidental matches.
-5. **Diversity:** at most 4 chapters per book, so one long book cannot fill
-   every slot. Preparatory material usually lives in a different book.
-6. **Grouping:** alongside the flat result list, chapters are grouped per
-   book (`groups`): book metadata plus its matching chapters, best score
-   first. The UI renders these as collapsible book sections, and the LLM
-   prompt receives the same book-grouped layout.
+Retrieval is hybrid: semantic and lexical signals are fused per chapter, so
+queries that hinge on exact terminology (acronyms, rare names) rank as well
+as queries that hinge on meaning.
+
+1. **Vector side.** The query is embedded via fastembed's `query_embed` (BGE
+   retrieval instruction prefix, normalized); `matrix @ query` scores every
+   chunk in one BLAS call. The top 48 chunks are aggregated per
+   (book, chapter): the best chunk defines the excerpt and extra pooled
+   chunks increment a `mentions` counter shown in the UI as supporting
+   evidence. A small keyword boost (`0.10 * matched/total` tokens found in
+   the book/chapter title) keeps exact-title hits above incidental matches.
+2. **Lexical side.** BM25 through a SQLite FTS5 index over the same chunks
+   (`chunks_fts`: external-content table kept in sync by triggers, with a
+   one-time backfill for older databases). Stopwords are dropped and the
+   remaining tokens OR-joined, catching exact terms that embeddings blur.
+3. **Query rewriting** (when an LLM endpoint is configured). The model
+   produces up to three alternative phrasings
+   (`prompts/search.rewrite.txt`); each variant contributes its own vector
+   and lexical ranking list. Any failure degrades silently to the single
+   query.
+4. **Fusion.** All ranking lists (one per side per variant) are merged with
+   Reciprocal Rank Fusion (`1/(60+rank)` per list). Front-matter chapters
+   (index, table of contents, glossary, …) are demoted 4x — their term
+   frequency would otherwise let them win lexical retrieval.
+5. **Diversity and grouping.** At most 4 chapters per book, and chapters are
+   grouped per book (`groups`) for the collapsible UI sections and the LLM
+   prompt. The displayed `score` stays the raw vector similarity (lexically
+   only hits are rescored exactly against the matrix), so fusion changes
+   ordering without changing what the score means.
 
 The API returns book title, authors, format, chapter, page range, score,
 excerpt, and the library-relative path of every result.
@@ -241,7 +254,8 @@ any ingestion activity invalidates it automatically and the response says
 re-issues the query with `refresh=1`, bypassing the store (and refreshing
 it) — the manual escape hatch after new ingestion. A repeated `llm=1`
 request likewise reuses the stored
-plan when model and index size match (`find_plan`), so re-rendering history
+plan when model and index size match (`find_plan`), including its concept
+decomposition and known-topics (`plan_meta`), so re-rendering history
 never calls the model again. `/history` browses both (5 per page with a
 clickable, NLTK-stopword-filtered tag cloud aggregated from all queries).
 
@@ -252,12 +266,38 @@ sync) so corpus-generic words lose to book-specific topics. Books ingested
 before tags existed are backfilled in a startup thread. The `/library` page
 lists ingested documents with their tags and the pending queue from the diff.
 
-When enabled, up to 6 books are formatted as banner-separated groups with
-their chapters numbered continuously across books, and sent to any
-OpenAI-compatible chat endpoint (`llm.base_url`, `llm.model`).
-The system prompt is an editable text file,
-[prompts/reading_plan.system.txt](../prompts/reading_plan.system.txt), with a
-built-in fallback. Endpoint availability is probed for 30-second-cached
+When enabled, `llm=1` runs an **agentic learning-path planner**
+(`app/learning_path.py`) instead of a single synthesis pass:
+
+1. **Plan** (LLM call) — the question, including any stated background
+   ("I understand linear regression but never studied neural networks"),
+   goes to any OpenAI-compatible chat endpoint
+   (`llm.base_url`, `llm.model`) with the editable prompt
+   [prompts/learning_path.plan.txt](../prompts/learning_path.plan.txt).
+   The model returns JSON: the goal, the topics the reader already knows,
+   and the prerequisite concepts in dependency order (capped at 7), each
+   with a short searchable phrase.
+2. **Retrieve** (embeddings) — the normal chapter-level search runs once
+   per concept (~5 chapters each) and chapters are deduplicated across
+   concepts. No new infrastructure; the same `search()` the UI uses.
+3. **Synthesize** (LLM call) — the goal, the known/needed split and the
+   numbered per-concept excerpts go to
+   [prompts/learning_path.synthesize.txt](../prompts/learning_path.synthesize.txt),
+   which writes a dependency-ordered reading path that skips what the
+   reader already knows, cites references as `[n]`, and says
+   "not well covered in the library" instead of forcing weak matches.
+
+The UI shows the decomposition above the plan ("path: A → B → C",
+"skipping — already known: …") so the reasoning is transparent rather
+than a black box. Both stages degrade gracefully: if planning fails, the
+raw question becomes the single concept (plain retrieval plus synthesis);
+if synthesis fails, the original single-pass
+[prompts/reading_plan.system.txt](../prompts/reading_plan.system.txt)
+path over the plain search results takes over. Reasoning-style models can
+spend their whole token budget on hidden thinking tokens; both calls
+retry once with a larger cap when the reply is empty or unparseable.
+
+Endpoint availability is probed for 30-second-cached
 results via the models list (skipped entirely when no key is configured for
 a remote endpoint). The settings page can also fire an on-demand test: a real
 chat completion through the form's values (typed key preferred over the saved
@@ -365,11 +405,14 @@ app/
   store.py      sqlite store plus npz vector cache
   ingest.py     scanning, diffing, background ingestion, embedding
   search.py     scoring, aggregation, boosting, diversity
-  llm.py        optional reading plan via OpenAI-compatible endpoints
-prompts/reading_plan.system.txt   editable plan system prompt
+  llm.py        optional LLM calls via OpenAI-compatible endpoints
+  learning_path.py  agentic planner: plan -> retrieve -> synthesize
   main.py       FastAPI routes, security middleware
   settings.py   settings read/write, validation, hot-apply
   static/       single-page UI
+prompts/learning_path.plan.txt       editable planner prompt
+prompts/learning_path.synthesize.txt  editable synthesizer prompt
+prompts/reading_plan.system.txt     editable single-pass fallback prompt
 tests/smoke_test.py   end-to-end fixture test
 docs/IMPLEMENTATION.md  this file
 docs/TODO.md            work items

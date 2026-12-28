@@ -95,14 +95,16 @@ def main():
           f"new={len(diff['new'])} changed={len(diff['changed'])}")
     probe = next(iter(scan_files()))
     removed_book = Path(books_dir) / probe
-    renamed = removed_book.with_name("x-renamed" + removed_book.suffix)
-    removed_book.rename(renamed)
+    renamed = removed_book.with_name(f"__renamed{os.getpid()}" + removed_book.suffix)
+    try:
+        removed_book.rename(renamed)
+        diff = compute_diff()
+        check("rename = 1 new + 1 missing",
+              len(diff["new"]) == 1 and len(diff["missing"]) == 1, str(diff))
+    finally:
+        renamed.rename(removed_book)
     diff = compute_diff()
-    check("rename = 1 new + 1 removed", len(diff["new"]) == 1 and len(diff["removed"]) == 1,
-          str(diff))
-    renamed.rename(removed_book)
-    diff = compute_diff()
-    check("restored", not diff["new"] and not diff["removed"])
+    check("restored", not diff["new"] and not diff["missing"])
 
     print("6. .rag exclusion")
     check("rag dir not scanned", all(not f.startswith(".rag") for f in scan_files()))
