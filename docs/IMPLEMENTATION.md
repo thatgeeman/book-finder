@@ -160,7 +160,10 @@ The system prompt is an editable text file,
 [prompts/reading_plan.system.txt](../prompts/reading_plan.system.txt), with a
 built-in fallback. Endpoint availability is probed for 30-second-cached
 results via the models list (skipped entirely when no key is configured for
-a remote endpoint). Every call appends one JSON line to
+a remote endpoint). The settings page can also fire an on-demand test: a real
+chat completion through the form's values (typed key preferred over the saved
+one, explicit empty key tests keyless local servers), returning the HTTP
+status, latency, model reply, or the error body for display. Every call appends one JSON line to
 `<rag_dir>/logs/reading_plans.jsonl`: timestamp, endpoint, model, query,
 references, response, token usage and latency — never the API key. Any
 failure degrades silently to plain retrieval; the app is fully functional
@@ -176,6 +179,7 @@ without the LLM. To use Ollama, set `base_url` to
 | `/api/search?q=…&k=12&llm=1` | GET | Chapter-level search |
 | `/api/status` | GET | Index stats, pending diff, ingestion state, LLM availability |
 | `/api/config` | GET, POST | Read effective settings; validate and persist updates to config.yaml |
+| `/api/config/test-llm` | POST | Send a real chat completion with given/saved llm settings; returns status, latency, reply, or error body |
 | `/api/ingest?full=1` | POST | Start incremental (default) or full re-index; 409 if running |
 | `/api/ingest/status` | GET | Live progress (`state`, `done/total`, `current`, `errors`) |
 | `/api/reveal?path=…` | POST | Reveal in the file manager |

@@ -50,7 +50,9 @@ You can edit that file directly, or use **/settings** in the app: it shows the
 effective values, saves back to `config.yaml` preserving comments, applies
 `llm.*` changes instantly, and tells you when a restart is needed. The API key
 is write/replace/clear only; the UI never shows more than its last 4
-characters.
+characters. A **Test connection** button fires a real chat completion with the
+form values (typed key, saved key, or keyless for local servers) and shows a
+details box with the HTTP status, latency, model reply, or the full error body.
 
 | Key | Default | Description |
 |---|---|---|

@@ -4,6 +4,7 @@ hot-apply what can be applied without a restart (llm.*). Everything else is
 reported back as restart-required."""
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from . import config
@@ -157,3 +158,55 @@ def save_updates(updates: dict) -> dict:
         llm.reset_client()
         applied.append("llm")
     return {"applied": applied, "restart_required": restart}
+
+
+def test_llm(payload: dict) -> dict:
+    """Send a real chat completion through the given (or configured) llm
+    settings and report the outcome. Key precedence: an `api_key` present in
+    the payload is used as-is ("" explicitly tests keyless); otherwise the
+    configured key is used."""
+    base_url = str(payload.get("base_url") or config.LLM_BASE_URL).strip().rstrip("/")
+    model = str(payload.get("model") or config.LLM_MODEL).strip()
+    if "api_key" in payload:
+        key = str(payload["api_key"])
+        key_used = "provided" if key else "none"
+    else:
+        key = config.LLM_API_KEY
+        key_used = "saved" if key else "none"
+    if not base_url.startswith(("http://", "https://")):
+        raise ValueError("llm.base_url must start with http:// or https://")
+    if not model:
+        raise ValueError("llm.model must not be empty")
+
+    from openai import APIStatusError, OpenAI
+
+    client = OpenAI(base_url=base_url, api_key=key or PLACEHOLDER_KEY, timeout=45.0)
+    result = {"base_url": base_url, "model": model, "key_used": key_used}
+    t0 = time.time()
+    try:
+        raw = client.chat.completions.with_raw_response.create(
+            model=model,
+            messages=[{"role": "user", "content": "Reply with exactly: ok"}],
+            temperature=0,
+            max_tokens=10,
+        )
+        latency = round((time.time() - t0) * 1000)
+        reply = (raw.parse().choices[0].message.content or "").strip()[:120]
+        result.update(ok=True, status=raw.http_response.status_code,
+                      latency_ms=latency, reply=reply)
+    except APIStatusError as exc:
+        result.update(
+            ok=False,
+            status=exc.status_code,
+            latency_ms=round((time.time() - t0) * 1000),
+            error=str(exc)[:300],
+            error_body=getattr(exc.response, "text", "")[:300],
+        )
+    except Exception as exc:
+        result.update(
+            ok=False,
+            status=None,
+            latency_ms=round((time.time() - t0) * 1000),
+            error=f"{type(exc).__name__}: {exc}"[:300],
+        )
+    return result

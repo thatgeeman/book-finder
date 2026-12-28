@@ -94,6 +94,14 @@ def post_config(payload: dict = Body(...)):
     return {"saved": True, "config": app_settings.current_for_api(), **result}
 
 
+@app.post("/api/config/test-llm", dependencies=[Depends(require_token)])
+def test_llm_route(payload: dict = Body(default={})):
+    try:
+        return app_settings.test_llm(payload or {})
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
 DOCS_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>book-finder — implementation</title>

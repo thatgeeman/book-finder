@@ -28,7 +28,17 @@
   .row { display: flex; gap: 14px; } .row > div { flex: 1; }
   button { background: var(--accent); border: none; color: #0b1220; font-weight: 600;
            border-radius: 8px; padding: 10px 22px; font-size: 15px; cursor: pointer; }
+  button.secondary { background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+                     font-weight: 500; }
+  button.secondary:hover { border-color: var(--accent); }
   button:disabled { opacity: .5; }
+  #testdetails { display: none; margin-top: 16px; background: var(--panel);
+    border: 1px solid var(--border); border-left: 3px solid var(--dim);
+    border-radius: 10px; padding: 12px 16px; font-size: 12.5px; line-height: 1.55;
+    white-space: pre-wrap; word-break: break-word;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  #testdetails.t_ok { border-left-color: var(--accent2); }
+  #testdetails.t_fail { border-left-color: var(--err); }
   #msg { margin-top: 14px; font-size: 14px; min-height: 20px; }
   .ok { color: var(--accent2); } .fail { color: var(--err); }
   #restart { display: none; margin-top: 16px; background: #3a2f10; border: 1px solid var(--warn);
@@ -68,7 +78,12 @@
   <div class="hint" id="keyhint"></div>
   <div class="checkline"><input id="clear_key" type="checkbox"><span>remove the stored key on save</span></div>
 
-  <div style="margin-top:26px"><button id="save">Save</button></div>
+  <div style="margin-top:26px; display:flex; gap:12px; align-items:center">
+    <button id="save">Save</button>
+    <button id="test" class="secondary" title="Send a real test request using the values above">Test connection</button>
+    <span id="testspin" style="display:none; color:var(--dim); font-size:13px">testing…</span>
+  </div>
+  <pre id="testdetails"></pre>
   <div id="msg"></div>
   <div id="restart"></div>
 
@@ -136,6 +151,41 @@ $("save").onclick = async () => {
     $("msg").innerHTML = `<span class="fail">Save failed: ${e.message}</span>`;
   } finally {
     $("save").disabled = false;
+  }
+};
+
+$("test").onclick = async () => {
+  $("test").disabled = true;
+  $("testspin").style.display = "inline";
+  const box = $("testdetails");
+  box.style.display = "block";
+  box.className = "";
+  box.textContent = "…";
+  const payload = {
+    base_url: $("llm_base_url").value.trim(),
+    model: $("llm_model").value.trim(),
+  };
+  if ($("clear_key").checked) payload.api_key = "";            // explicitly keyless
+  else if ($("llm_api_key").value !== "") payload.api_key = $("llm_api_key").value;
+  try {
+    const r = await fetch("/api/config/test-llm", {
+      method: "POST",
+      headers: {"Content-Type": "application/json", "X-Book-Finder-Token": TOKEN},
+      body: JSON.stringify(payload),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || r.status);
+    box.className = d.ok ? "t_ok" : "t_fail";
+    const head = d.ok
+      ? `OK ${d.status} · ${d.latency_ms} ms · key: ${d.key_used}\nreply: ${JSON.stringify(d.reply)}`
+      : `FAILED${d.status ? " " + d.status : ""} · ${d.latency_ms} ms · key: ${d.key_used}\n${d.error}${d.error_body ? "\n" + d.error_body : ""}`;
+    box.textContent = `${head}\n\n${JSON.stringify(d, null, 2)}`;
+  } catch (e) {
+    box.className = "t_fail";
+    box.textContent = "test request failed: " + e.message;
+  } finally {
+    $("test").disabled = false;
+    $("testspin").style.display = "none";
   }
 };
 
