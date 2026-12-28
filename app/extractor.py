@@ -137,7 +137,7 @@ def chunk_chapter(ch: ChapterText) -> list[Chunk]:
 # PDF
 # ---------------------------------------------------------------------------
 
-def extract_pdf(path: Path) -> BookContent:
+def extract_pdf(path: Path, progress_cb=None) -> BookContent:
     import pymupdf
 
     doc = pymupdf.open(path)
@@ -152,6 +152,8 @@ def extract_pdf(path: Path) -> BookContent:
                 pages_text[i] = clean_page_text(doc.load_page(i).get_text("text"))
             except Exception:
                 pages_text[i] = ""
+            if progress_cb and (i % 25 == 24 or i == page_count - 1):
+                progress_cb(i + 1, page_count)
 
         chapters: list[ChapterText] = []
         toc = [(lvl, t.strip(), p) for lvl, t, p in doc.get_toc(simple=True) if t.strip() and p >= 1]
@@ -278,9 +280,9 @@ def extract_epub(path: Path) -> BookContent:
     return BookContent(title, authors, "epub", 0, chunks, note)
 
 
-def extract_book(path: Path) -> BookContent:
+def extract_book(path: Path, progress_cb=None) -> BookContent:
     if path.suffix.lower() == ".pdf":
-        return extract_pdf(path)
+        return extract_pdf(path, progress_cb=progress_cb)
     if path.suffix.lower() == ".epub":
         return extract_epub(path)
     raise ValueError(f"unsupported format: {path.suffix}")

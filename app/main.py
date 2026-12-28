@@ -1,6 +1,7 @@
 """FastAPI app: search API, ingestion control, static UI."""
 from __future__ import annotations
 
+import json
 import secrets
 import subprocess
 from pathlib import Path
@@ -249,7 +250,20 @@ def start_ingest(full: bool = Query(False)):
 
 @app.get("/api/ingest/status")
 def ingest_status():
-    return JOB.status
+    status = dict(JOB.status)
+    detail = []
+    try:
+        for pf in (RAG_DIR / "progress").glob("*.json"):
+            try:
+                d = json.loads(pf.read_text())
+                d["pct"] = round(100 * d["pages_done"] / d["pages_total"]) if d.get("pages_total") else None
+                detail.append(d)
+            except (OSError, ValueError):
+                pass
+    except OSError:
+        pass
+    status["current_detail"] = detail
+    return status
 
 
 @app.post("/api/ingest/stop", dependencies=[Depends(require_token)])

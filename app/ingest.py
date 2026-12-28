@@ -8,6 +8,7 @@ single-writer and no file-lock coordination is needed beyond its own WAL."""
 from __future__ import annotations
 
 import concurrent.futures as cf
+import json
 import multiprocessing as mp
 import os
 import threading
@@ -202,12 +203,35 @@ def _embed_and_store(rel: str, mtime: float, size: int, book) -> None:
             store.dequeue(rel, conn)
 
 
+def _progress_path() -> Path:
+    return RAG_DIR / "progress" / f"{os.getpid()}.json"
+
+
 def _extract_worker(rel: str):
     """Worker process: extract one book fully, no shared state. Runs inside
-    the process pool (module must be importable there, so no closures)."""
+    the process pool (module must be importable there, so no closures).
+    Writes a tiny per-pid progress file every ~25 pages; deleted on exit."""
     path = BOOKS_DIR / rel
+    pf = _progress_path()
+
+    def report(pages_done: int, pages_total: int):
+        try:
+            pf.parent.mkdir(parents=True, exist_ok=True)
+            pf.write_text(json.dumps(
+                {"rel": rel, "pages_done": pages_done, "pages_total": pages_total}))
+        except OSError:
+            pass
+
     st = path.stat()
-    return rel, st.st_mtime, st.st_size, path.suffix[1:].lower(), extract_book(path)
+    try:
+        report(0, 0)
+        return rel, st.st_mtime, st.st_size, path.suffix[1:].lower(), extract_book(
+            path, progress_cb=report)
+    finally:
+        try:
+            pf.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 # macOS defaults to spawn, whose children re-import __main__ — under uvicorn

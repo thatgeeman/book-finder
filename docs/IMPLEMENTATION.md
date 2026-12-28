@@ -97,7 +97,11 @@ is inert (the picker only considers targets from the current diff). The
 buttons on failed rows, with the stored error note inline.
 
 Books can be browsed at `/library`: paginated ingested documents with
-title-keyword search (all keywords must match) plus the pending queue on top.
+title-keyword search (all keywords must match) plus the pending queue on top,
+all in collapsible sections. When a sync runs, extraction workers drop tiny
+per-pid progress files (`<rag>/progress/`) every 25 pages; the status endpoint
+merges them into `current_detail` (page-level percent per in-flight book) and
+the page shows live progress bars plus greyed completion rows.
 
 A sync can be stopped cooperatively (`POST /api/ingest/stop`, or the stop
 button in the UI): the run halts between books, pending extractions are
