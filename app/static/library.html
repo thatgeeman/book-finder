@@ -60,6 +60,11 @@
   <h2><span class="count pending" id="pcount"></span> pending — on disk, not ingested yet</h2>
   <div class="sub" style="margin-bottom:8px">prio moves a book to the front of the ingest queue, effective for the next slot even mid-run.</div>
   <div id="pending"></div>
+  <div class="pager" style="justify-content:flex-start">
+    <button id="pprev" onclick="pgo(-1)">← prev</button>
+    <span id="ppg" style="color:var(--dim)"></span>
+    <button id="pnext" onclick="pgo(1)">next →</button>
+  </div>
 
   <h2><span class="count" id="icount"></span> ingested</h2>
   <input id="filter" placeholder="search keywords in titles…">
@@ -74,7 +79,7 @@
 const $ = id => document.getElementById(id);
 const TOKEN = (document.querySelector('meta[name=bf-token]') || {}).content || "";
 const esc = s => (s||"").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-let page = 0, total = 0, q = "";
+let page = 0, total = 0, q = "", ppage = 0, ptotal = 0;
 const PER = 10;
 
 function rowPending(p, i){
@@ -83,7 +88,8 @@ function rowPending(p, i){
       onclick="togglePrio('${p.rel_path.replace(/'/g,"\\'")}', ${p.prio ? 1 : 0})">${p.prio ? "▲ next" : "△ prio"}</button>
     <span class="t">${esc(p.rel_path.split("/").pop())}</span>
     <span class="state ${p.state}">${p.state}</span>
-    ${p.prio && p.prio_rank != null ? `<span class="meta">#${p.prio_rank+1} in prio queue</span>` : ""}
+    ${p.prio_rank != null ? `<span class="meta">#${p.prio_rank+1} in prio queue</span>` : ""}
+    ${p.prio_rank == null && p.warm_rank != null ? `<span class="meta">front of standard queue</span>` : ""}
     <span class="path">${esc(p.rel_path)}</span></div>`;
 }
 async function togglePrio(rel, wasPrio){
@@ -99,11 +105,28 @@ function rowDoc(d){
       onclick="removeTag(event, '${d.rel_path.replace(/'/g,"\\'")}', '${t.replace(/'/g,"\\'")}', this)">×</span></span>`
   ).join("");
   const state = d.status !== "indexed" ? `<span class="state ${d.status}">${d.status}</span>` : "";
+  const retry = (d.status === "error" || d.status === "skipped")
+    ? `<button class="prio" title="queue a retry at the front of the ingest queue"
+        onclick="retryBook('${d.rel_path.replace(/'/g,"\\'")}', this)">↻ retry</button>` : "";
+  const note = d.note ? `<span class="meta" style="color:var(--warn)">${esc(d.note)}</span>` : "";
   return `<div class="row">
-    <span class="t">${esc(d.title)}</span><span class="fmt">${d.format}</span>${state}
+    <span class="t">${esc(d.title)}</span><span class="fmt">${d.format}</span>${state}${retry}
     <span class="meta">${(d.authors||"").slice(0,60)}</span>
-    <span class="meta">${d.chunks} chunks</span>${chips}
+    <span class="meta">${d.chunks} chunks</span>${chips}${note}
     <span class="path">${esc(d.rel_path)}</span></div>`;
+}
+async function retryBook(rel, btn){
+  btn.disabled = true;
+  const r = await fetch("/api/books/retry", {method: "POST",
+    headers: {"Content-Type": "application/json", "X-Book-Finder-Token": TOKEN},
+    body: JSON.stringify({rel_path: rel})});
+  btn.disabled = false;
+  if (r.ok){
+    btn.textContent = "queued ✓";
+    btn.classList.add("on");
+  } else {
+    alert("retry failed");
+  }
 }
 async function removeTag(ev, relPath, tag, el){
   ev.stopPropagation();
@@ -114,28 +137,34 @@ async function removeTag(ev, relPath, tag, el){
   el.parentElement.remove();
 }
 function go(dn){ const np = page + dn; if (np < 0 || np*PER >= total) return; page = np; loadPage(); }
+function pgo(dn){ const np = ppage + dn; if (np < 0 || np*PER >= ptotal) return; ppage = np; loadPage(); }
 
 async function loadPage(){
-  const url = `/api/documents?page=${page}&per_page=${PER}&q=${encodeURIComponent(q)}`;
+  const url = `/api/documents?page=${page}&ppage=${ppage}&per_page=${PER}&q=${encodeURIComponent(q)}`;
   const d = await (await fetch(url)).json();
   total = d.ingested.total;
-  $("statsline").textContent = `${total} ingested · ${d.pending.length} pending`;
-  $("pcount").textContent = d.pending.length;
+  ptotal = d.pending.total;
+  $("statsline").textContent = `${total} ingested · ${ptotal} pending`;
+  $("pcount").textContent = ptotal;
   $("icount").textContent = total;
-  $("pending").innerHTML = d.pending.length ? d.pending.map(rowPending).join("")
-    : `<div class="sub">nothing pending — everything on disk is ingested.</div>`;
+  $("pending").innerHTML = d.pending.items.length ? d.pending.items.map(rowPending).join("")
+    : `<div class="sub">${q ? `no pending files match "${esc(q)}"` : "nothing pending — everything on disk is ingested."}</div>`;
   $("ingested").innerHTML = d.ingested.docs.length ? d.ingested.docs.map(rowDoc).join("")
    : `<div class="sub">no documents match "${esc(q)}".</div>`;
   const pages = Math.max(1, Math.ceil(total / PER));
   $("pg").textContent = total ? `page ${page+1} of ${pages}` : "";
   $("prev").disabled = page === 0;
   $("next").disabled = (page+1) * PER >= total;
+  const ppages = Math.max(1, Math.ceil(ptotal / PER));
+  $("ppg").textContent = ptotal ? `pending page ${ppage+1} of ${ppages}` : "";
+  $("pprev").disabled = ppage === 0;
+  $("pnext").disabled = (ppage+1) * PER >= ptotal;
 }
 
 let debounce = null;
 $("filter").addEventListener("input", () => {
   clearTimeout(debounce);
-  debounce = setTimeout(() => { q = $("filter").value.trim(); page = 0; loadPage(); }, 250);
+  debounce = setTimeout(() => { q = $("filter").value.trim(); page = 0; ppage = 0; loadPage(); }, 250);
 });
 loadPage();
 </script>

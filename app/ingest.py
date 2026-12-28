@@ -152,8 +152,10 @@ def missing_suggestions() -> list[dict]:
 
 class _PriorityPicker:
     """Picks the next target live from the queue table, so a prio set during
-    a running sync takes effect for the very next book. Prioritized entries
-    first (higher priority, then earlier added), the rest alphabetically."""
+    a running sync takes effect for the very next book. Order: priority>0
+    (higher first, earlier added first), then deprio'd rows (priority=0, by
+    added time — they lead the standard queue instead of sinking back into
+    alphabetical), then everything else alphabetically."""
 
     def __init__(self, targets: list[str]):
         self.remaining = sorted(targets)
@@ -162,11 +164,13 @@ class _PriorityPicker:
         if not self.remaining:
             return None
         prios = store.queue_priorities()
-        prios_mine = [(p[0], -(prios[p][0]), prios[p][1])
-                      for p in self.remaining if p in prios]
-        if prios_mine:
-            prios_mine.sort(key=lambda x: (x[1], x[2], x[0]))
-            nxt = prios_mine[0][0]
+        hot = [p for p in self.remaining if prios.get(p, (0, ""))[0] > 0]
+        warm = [p for p in self.remaining
+                if p not in hot and p in prios]  # priority == 0 (deprio'd)
+        if hot:
+            nxt = min(hot, key=lambda p: (-prios[p][0], prios[p][1], p))
+        elif warm:
+            nxt = min(warm, key=lambda p: (prios[p][1], p))
         else:
             nxt = self.remaining[0]
         self.remaining.remove(nxt)
@@ -191,11 +195,11 @@ def _embed_and_store(rel: str, mtime: float, size: int, book) -> None:
                 [f"{header} > {c.chapter}\n\n{c.text}" for c in book.chunks]
             )
             store.save_book(conn, rel, mtime, size, book, vectors)
-            store.dequeue(rel)
+            store.dequeue(rel, conn)
         else:
             store.mark_book(conn, rel, mtime, size, book.fmt, "skipped",
                             book.note or "no extractable text")
-            store.dequeue(rel)
+            store.dequeue(rel, conn)
 
 
 def _extract_worker(rel: str):

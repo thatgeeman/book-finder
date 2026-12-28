@@ -401,26 +401,44 @@ def library_page():
 
 
 @app.get("/api/documents")
-def documents(page: int = Query(0, ge=0), per_page: int = Query(10, ge=1, le=100),
-              q: str = Query("")):
-    """Ingested documents (paginated, title-keyword filter) plus pending."""
+def documents(page: int = Query(0, ge=0), ppage: int = Query(0, ge=0),
+              per_page: int = Query(10, ge=1, le=100), q: str = Query("")):
+    """Ingested and pending documents, both paginated. Keywords: all must
+    match the title (ingested) or the path (pending)."""
     diff = compute_diff() if BOOKS_DIR.exists() else {"new": [], "changed": [], "missing": [], "moved": []}
     prios = store.queue_priorities()
-    prio_rank = {p: i for i, (p, _) in enumerate(
-        sorted(prios.items(), key=lambda kv: (-kv[1][0], kv[1][1])))}
-    pending = [
-        {"rel_path": p, "state": "new", "prio": prios.get(p, (0, ""))[0],
-         "prio_rank": prio_rank.get(p)}
-        for p in diff["new"]
-    ] + [
-        {"rel_path": p, "state": "changed", "prio": prios.get(p, (0, ""))[0],
-         "prio_rank": prio_rank.get(p)}
-        for p in diff["changed"]
-    ]
-    pending.sort(key=lambda r: (r["prio_rank"] is None, r["prio_rank"] or 0, r["rel_path"]))
+    hot = sorted((p for p in prios if prios[p][0] > 0),
+                 key=lambda p: (-prios[p][0], prios[p][1], p))
+    warm = sorted((p for p in prios if prios[p][0] == 0),
+                  key=lambda p: (prios[p][1], p))
+    rank = {p: i for i, p in enumerate(hot)}
+    warm_rank = {p: i for i, p in enumerate(warm)}
+
+    def row(rel, state):
+        return {"rel_path": rel, "state": state,
+                "prio": prios.get(rel, (0, ""))[0],
+                "prio_rank": rank.get(rel), "warm_rank": warm_rank.get(rel)}
+
+    pending = [row(p, "new") for p in diff["new"]] + [row(p, "changed") for p in diff["changed"]]
+    pending.sort(key=lambda r: (
+        r["prio_rank"] is None,                       # prio>0 first
+        r["prio_rank"] if r["prio_rank"] is not None else 0,
+        r["warm_rank"] is None,                       # deprio'd next
+        r["warm_rank"] if r["warm_rank"] is not None else 0,
+        r["rel_path"],                                # then alphabetical
+    ))
+
+    keywords = q.lower().split()
+    if keywords:
+        pending = [r for r in pending
+                   if all(kw in r["rel_path"].lower() for kw in keywords)]
+    p_total = len(pending)
+    pending = pending[ppage * per_page:(ppage + 1) * per_page]
+
     return {
         "ingested": store.list_documents_paged(page=page, per_page=per_page, q=q),
-        "pending": pending,
+        "pending": {"total": p_total, "page": ppage, "per_page": per_page,
+                    "items": pending},
     }
 
 
@@ -469,6 +487,20 @@ def relink_book(payload: dict = Body(...)):
         store.relocate_book(conn, old, new)  # times kept -> shows as changed next diff
     return {"relocated": True, "old": old, "new": new,
             "will_reindex_on_next_sync": True}
+
+
+@app.post("/api/books/retry", dependencies=[Depends(require_token)])
+def retry_book(payload: dict = Body(...)):
+    """Retry ingestion of a failed/skipped book: marked as changed, prio'd
+    to the front of the queue, and a sync is started if none is running."""
+    rel = str(payload.get("rel_path", ""))
+    if not rel:
+        raise HTTPException(400, "rel_path is required")
+    if not store.mark_for_retry(rel):
+        raise HTTPException(404, "no failed/skipped book at that path")
+    store.prio_book(rel, 2)
+    started = JOB.start(full=False) if not JOB.is_running() else False
+    return {"will_retry": rel, "sync_started": started}
 
 
 @app.post("/api/books/tags/remove", dependencies=[Depends(require_token)])

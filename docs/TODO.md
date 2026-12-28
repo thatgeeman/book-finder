@@ -34,6 +34,9 @@ to **Done** as they land; keep this file current with the code.
 - [x] `/library`: ingested documents with idf-damped topic tags (NLTK
       stopwords) + startup backfill; pending queue from the diff
 - [x] NLTK for stopword lexicon/token processing (regex fallback offline)
+- [x] Retry for failed books (`/api/books/retry`); deprio keeps a warm
+      front-of-standard slot; fixed nested-connection SQLITE_BUSY in the
+      dequeue path and the picker string-index bug (regression-tested)
 - [x] Ingest priority queue: `queue` table + live next-slot re-pick mid-run,
       prio/deprio toggles in `/library`; paginated library with title-keyword
       search (server-side)

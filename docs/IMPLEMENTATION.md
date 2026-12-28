@@ -76,15 +76,25 @@ survive restarts); the owner thread re-picks its next book from that table
 after each completion, so a prio takes effect for the very next slot even
 mid-run (pending files need no `books` row). Dequeue semantics:
 
+Pick order inside a running sync: `priority > 0` rows first (higher
+priority, then earlier added), then deprio'd rows (`priority = 0`, by added
+time — a removed prio leads the standard section instead of sinking back
+into alphabetical), then everything else alphabetically. Toggling prio off
+is that deprio move, not a plain deletion.
+
 | Outcome | Queue row | Next sync |
 |---|---|---|
 | success, or "skipped, no text" | removed | normal order |
 | extract/embed error | kept | retried at the front (until fixed or deprio'd) |
 | stop / restart | untouched | prios resume at the front |
 
-`/api/queue/deprio` removes a prio manually; a queue row whose file
-disappears is inert (the picker only considers targets from the current
-diff). The `/library` page shows the pending queue with positional ranks.
+`/api/queue/deprio` downgrades a prio to the warm front-of-standard slot;
+`/api/books/retry` marks a failed or skipped book as changed, sets prio 2,
+and starts a sync if idle (errored books otherwise never re-enter the diff,
+since the recorded mtime still matches). A queue row whose file disappears
+is inert (the picker only considers targets from the current diff). The
+`/library` page shows the pending queue with positional ranks and retry
+buttons on failed rows, with the stored error note inline.
 
 Books can be browsed at `/library`: paginated ingested documents with
 title-keyword search (all keywords must match) plus the pending queue on top.
@@ -254,7 +264,8 @@ without the LLM. To use Ollama, set `base_url` to
 | `/api/plans/tags` | GET | Tag cloud aggregate over all queries |
 | `/api/documents` | GET | Paginated ingested books (title keywords) with tags plus pending |
 | `/api/queue/prio` | POST | Priority for a pending book (live next-slot re-pick) |
-| `/api/queue/deprio` | POST | Clear a priority |
+| `/api/queue/deprio` | POST | Downgrade prio to front-of-standard (priority 0 row) |
+| `/api/books/retry` | POST | Re-queue a failed/skipped book as changed with prio 2 |
 
 `reveal` resolves the path and requires it to stay inside `books_dir`,
 preventing path traversal, including symlinks pointing out of

@@ -496,12 +496,22 @@ def prio_book(rel_path: str, priority: int = 1) -> None:
 
 
 def deprio_book(rel_path: str) -> None:
+    """Remove a priority but keep the row as priority=0, so the book leads
+    the standard (non-prio) section instead of falling back alphabetically."""
     with connect() as conn:
+        conn.execute(
+            "UPDATE queue SET priority=0 WHERE rel_path=?", (rel_path,))
+
+
+def dequeue(rel_path: str, conn=None) -> None:
+    """Clear the queue row after a successful ingest. MUST run on the caller's
+    connection when invoked inside a write block — a second connection inside
+    a SQLite write transaction deadlocks (SQLITE_BUSY after the timeout)."""
+    if conn is None:
+        with connect() as c:
+            c.execute("DELETE FROM queue WHERE rel_path=?", (rel_path,))
+    else:
         conn.execute("DELETE FROM queue WHERE rel_path=?", (rel_path,))
-
-
-def dequeue(rel_path: str) -> None:
-    deprio_book(rel_path)
 
 
 def list_documents() -> list[dict]:
@@ -561,6 +571,17 @@ def books_missing_tags() -> list[int]:
             "SELECT id FROM books WHERE status='indexed' AND tags IS NULL"
         ).fetchall()
     return [r["id"] for r in rows]
+
+
+def mark_for_retry(rel_path: str) -> bool:
+    """Force a failed/skipped book back into the next diff as 'changed', so
+    the next sync re-ingests it. Returns False when the book is unknown."""
+    with connect() as conn:
+        cur = conn.execute(
+            "UPDATE books SET mtime=-1 WHERE rel_path=? AND status IN ('error','skipped')",
+            (rel_path,),
+        )
+        return cur.rowcount > 0
 
 
 def remove_book_tag(rel_path: str, tag: str) -> list[str] | None:
