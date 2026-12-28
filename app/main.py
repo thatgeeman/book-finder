@@ -21,7 +21,7 @@ from .config import (
 )
 from . import config as _config
 from . import settings as app_settings
-from .ingest import JOB, compute_diff
+from .ingest import JOB, compute_diff, missing_suggestions
 from .llm import llm_available, reading_plan
 from .search import search
 
@@ -193,7 +193,7 @@ def docs_named(name: str):
 
 @app.get("/api/status")
 def status():
-    diff = compute_diff() if BOOKS_DIR.exists() else {"new": [], "changed": [], "removed": []}
+    diff = compute_diff() if BOOKS_DIR.exists() else {"new": [], "changed": [], "missing": [], "moved": []}
     llm = llm_available()
     return {
         "books_dir": str(BOOKS_DIR),
@@ -201,7 +201,8 @@ def status():
         "rag_dir": str(RAG_DIR),
         "embedding_model": EMBEDDING_MODEL,
         "db": store.stats(),
-        "pending": {"new": len(diff["new"]), "changed": len(diff["changed"]), "removed": len(diff["removed"])},
+        "pending": {"new": len(diff["new"]), "changed": len(diff["changed"]),
+                    "missing": len(diff["missing"]), "moved": len(diff["moved"])},
         "ingestion": JOB.status,
         "llm": {"available": llm["available"], "error": llm["error"],
                 "base_url": _config.LLM_BASE_URL, "model": _config.LLM_MODEL},
@@ -292,6 +293,36 @@ def diagnostics():
         "db": store.stats(),
         "ingestion": ingestion,
     }
+
+
+@app.get("/api/books/missing")
+def missing_books():
+    """Indexed books whose files are gone from disk, with relink candidates."""
+    return {"books": missing_suggestions()}
+
+
+@app.post("/api/books/relink", dependencies=[Depends(require_token)])
+def relink_book(payload: dict = Body(...)):
+    """User re-provided a missing book's file elsewhere in the library:
+    repoint the row so its identity (and chunk linkage) is preserved; the
+    next sync re-embeds the content if it differs."""
+    old = str(payload.get("old", ""))
+    new = str(payload.get("new", ""))
+    new_path = (BOOKS_DIR / new).resolve()
+    if BOOKS_DIR not in new_path.parents or not new_path.is_file():
+        raise HTTPException(400, "target must be an existing file inside the library")
+    if new_path.suffix.lower() not in (".pdf", ".epub"):
+        raise HTTPException(400, "target must be a pdf or epub")
+    with store.connect() as conn:
+        row = conn.execute("SELECT id FROM books WHERE rel_path=?", (old,)).fetchone()
+        if not row:
+            raise HTTPException(404, f"no indexed book at {old}")
+        clash = conn.execute("SELECT id FROM books WHERE rel_path=?", (new,)).fetchone()
+        if clash:
+            raise HTTPException(409, f"{new} is already indexed separately")
+        store.relocate_book(conn, old, new)  # times kept -> shows as changed next diff
+    return {"relocated": True, "old": old, "new": new,
+            "will_reindex_on_next_sync": True}
 
 
 @app.get("/api/books/problematic")

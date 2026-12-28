@@ -85,16 +85,65 @@ def scan_files() -> dict[str, tuple[float, int]]:
 
 
 def compute_diff() -> dict:
+    """Compare disk vs index. Files gone from disk are *missing* (index kept),
+    not removed; and a missing book whose (basename, size) matches exactly one
+    new file is a *move* — its row just gets the new path, no re-ingest."""
     disk = scan_files()
     known = store.known_files()
+    missing = [p for p in known if p not in disk]
     new = [p for p in disk if p not in known]
+
+    moved: list[tuple[str, str]] = []
+    used_new: set[str] = set()
+    for old in missing:
+        base_old = Path(old).name
+        candidates = [
+            n for n in new
+            if n not in used_new
+            and Path(n).name == base_old
+            and disk[n][1] == known[old][2]  # same basename + size
+        ]
+        if len(candidates) == 1:
+            moved.append((old, candidates[0]))
+            used_new.add(candidates[0])
+
+    moved_from = {old for old, _ in moved}
     changed = [
         p for p in disk
         if p in known
         and (abs(disk[p][0] - known[p][1]) > 1e-6 or disk[p][1] != known[p][2])
     ]
-    removed = [p for p in known if p not in disk]
-    return {"new": sorted(new), "changed": sorted(changed), "removed": sorted(removed)}
+    return {
+        "new": sorted(p for p in new if p not in used_new),
+        "changed": sorted(changed),
+        "missing": sorted(p for p in missing if p not in moved_from),
+        "moved": moved,
+    }
+
+
+def missing_suggestions() -> list[dict]:
+    """Missing books with candidate replacements for manual relinking:
+    new/changed files with the same filename (any size), or the same size
+    (any filename), most likely first."""
+    diff = compute_diff()
+    disk = scan_files()
+    known = store.known_files()
+    out = []
+    pool = diff["new"] + diff["changed"]
+    for rel in diff["missing"]:
+        base = Path(rel).name
+        cands = [
+            p for p in pool if Path(p).name == base
+        ] + [
+            p for p in pool if Path(p).name != base and disk[p][1] == known[rel][2]
+        ]
+        out.append({
+            "rel_path": rel,
+            "size": known[rel][2],
+            "status": known[rel][3],
+            "candidates": sorted(set(cands))[:3],
+        })
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -149,6 +198,8 @@ class IngestionJob:
             "ok": 0,
             "failed": 0,
             "removed": 0,
+            "missing": 0,
+            "moved": 0,
             "current": [],
             "started_at": None,
             "finished_at": None,
@@ -193,16 +244,30 @@ class IngestionJob:
             disk = scan_files()
             if full:
                 targets = sorted(disk)
-                removed = [p for p in store.known_files() if p not in disk]
+                missing = [p for p in store.known_files() if p not in disk]
+                moved = []
             else:
                 diff = compute_diff()
                 targets = sorted(set(diff["new"] + diff["changed"]))
-                removed = diff["removed"]
+                missing = diff["missing"]
+                moved = diff["moved"]
             st["total"] = len(targets)
 
             with store.connect() as conn:
-                store.delete_books(conn, removed)
-            st["removed"] = len(removed)
+                for old, new in moved:
+                    store.relocate_book(conn, old, new, disk[new][0], disk[new][1])
+                store.mark_books_missing(conn, missing)
+                # previously missing files that are back unchanged flip back
+                back = [
+                    p for p, (mid, mt, sz, status) in store.known_files().items()
+                    if status == "missing" and p in disk
+                    and abs(disk[p][0] - mt) <= 1e-6 and disk[p][1] == sz
+                ]
+                for p in back:
+                    store.restore_book(conn, p)
+            st["removed"] = 0
+            st["missing"] = len(missing)
+            st["moved"] = len(moved)
 
             def handle_error(rel: str, path, exc: Exception):
                 st["failed"] += 1

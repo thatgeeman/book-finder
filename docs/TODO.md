@@ -31,6 +31,9 @@ to **Done** as they land; keep this file current with the code.
 - [x] Results grouped per book (`groups` in the API), collapsible book
       sections in the UI (top group open), LLM prompt receives the same
       book-bucketed layout with continuous chapter numbering
+- [x] Preservation over deletion: missing files keep their index (searchable,
+  auto-restore on return), move detection via filename+size, manual relink
+  from the settings UI for re-downloaded books
 - [x] Stop / resume for syncs: cooperative cancel (`POST /api/ingest/stop`),
       UI stop button + settings sync box; committed books persist
 - [x] Issue templates + in-app *copy diagnostics* and issue-chooser link

@@ -58,6 +58,11 @@ gathering, **writing-for-agents** when editing this file or skills. Invoke by ID
 
 - Never ingest anything from hidden directories (`.rag`, `.git`, …) — guard exists in
   `ingest.scan_files()`; keep it intact if refactoring.
+- Never hard-delete index rows for missing files: preservation is deliberate
+  (status `missing`, auto-restore on return, basename+size move detection,
+  manual relink keeps timestamps to force a changed-diff). Relink targets are
+  confined to `BOOKS_DIR` (resolve, check parents, then extension) — keep that
+  check non-bypassable.
 - The embedding model is stamped in DB `meta`; a mismatch triggers full re-embed. Keep
   normalization unit-length at both ingest and query time.
 - Chunks are embedded with a `"book > chapter\n\n<text>"` contextual header (raw text is

@@ -43,7 +43,16 @@ compares that against the `books` table:
 |---|---|
 | on disk, not in the database | new: ingest |
 | modification time or size differs | changed: delete old chunks, re-ingest |
-| in the database, not on disk | removed: delete the book (chunks cascade) |
+| in the database, not on disk | missing: keep the index (chunks stay searchable), mark `status='missing'` with "file not on disk" |
+| same filename and size missing and new | moved: update `rel_path` only, no re-ingest |
+| missing file returns at the same path, unchanged | restored: status flips back to `indexed`, no re-ingest |
+
+Manual relinking: if a missing book is re-provided elsewhere in the library
+(for example a fresh download dropped into a different folder), the settings
+page lists missing books with candidate files (same filename, or same size)
+and `POST /api/books/relink` repoints the row. Timestamps are deliberately
+kept, so the next sync sees the file as changed and re-embeds new content
+under the same book identity.
 
 A rename therefore appears as one addition plus one removal. Ingestion runs in
 a background thread with a progress state the UI polls; each book is
@@ -132,7 +141,8 @@ chunks(id, book_id REFERENCES books(id) ON DELETE CASCADE,
        text, embedding BLOB)                              -- float32 bytes
 ```
 
-`status` is one of `indexed`, `skipped` (no text), or `error` (see `note`).
+`status` is one of `indexed`, `skipped` (no text), `error` (see `note`), or
+`missing` (file gone from disk; index kept and searchable).
 Uniqueness is keyed on the library-relative path.
 
 `vectors.npz` caches the full normalized matrix plus parallel metadata for
@@ -202,6 +212,8 @@ without the LLM. To use Ollama, set `base_url` to
 | `/api/ingest/stop` | POST | Cooperative cancel; committed books stay indexed |
 | `/api/reveal?path=…` | POST | Reveal in the file manager |
 | `/api/books/problematic` | GET | Books skipped or failed during ingestion |
+| `/api/books/missing` | GET | Missing-from-disk books (index kept) with relink candidates |
+| `/api/books/relink` | POST | Repoint a missing book to a re-provided file; re-indexes on next sync if changed |
 
 `reveal` resolves the path and requires it to stay inside `books_dir`,
 preventing path traversal, including symlinks pointing out of

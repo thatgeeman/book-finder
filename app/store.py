@@ -64,11 +64,11 @@ def set_model():
         )
 
 
-def known_files() -> dict[str, tuple[int, float, int]]:
-    """rel_path -> (id, mtime, size)"""
+def known_files() -> dict[str, tuple[int, float, int, str]]:
+    """rel_path -> (id, mtime, size, status)"""
     with connect() as conn:
-        rows = conn.execute("SELECT id, rel_path, mtime, size FROM books").fetchall()
-    return {r["rel_path"]: (r["id"], r["mtime"], r["size"]) for r in rows}
+        rows = conn.execute("SELECT id, rel_path, mtime, size, status FROM books").fetchall()
+    return {r["rel_path"]: (r["id"], r["mtime"], r["size"], r["status"]) for r in rows}
 
 
 def save_book(conn: sqlite3.Connection, rel_path: str, mtime: float, size: int, book, vectors: np.ndarray):
@@ -108,17 +108,52 @@ def mark_book(conn: sqlite3.Connection, rel_path: str, mtime: float, size: int,
     )
 
 
-def delete_books(conn: sqlite3.Connection, rel_paths: list[str]):
-    conn.executemany("DELETE FROM books WHERE rel_path=?", [(p,) for p in rel_paths])
+def mark_books_missing(conn: sqlite3.Connection, rel_paths: list[str]):
+    """Files vanished from disk: keep the index, only mark them missing.
+    Their chunks stay searchable, and the mark flips back automatically if
+    the file reappears at the same path unchanged."""
+    conn.executemany(
+        "UPDATE books SET status='missing', note='file not on disk' WHERE rel_path=?",
+        [(p,) for p in rel_paths],
+    )
+
+
+def relocate_book(conn: sqlite3.Connection, old_rel: str, new_rel: str,
+                  mtime: float | None = None, size: int | None = None):
+    """Point a book's row (and all its chunks) at a new library path.
+    Pass mtime/size when the file is known unchanged (auto-detected move);
+    omit them for a manual relink so the next diff treats the file as
+    changed and re-embeds the fresh content under the same identity."""
+    if mtime is None:
+        conn.execute(
+            "UPDATE books SET rel_path=?, note=? WHERE rel_path=?",
+            (new_rel, f"relinked from {old_rel}", old_rel),
+        )
+    else:
+        conn.execute(
+            "UPDATE books SET rel_path=?, mtime=?, size=?, note=?, "
+            "status = CASE WHEN status='missing' THEN 'indexed' ELSE status END "
+            "WHERE rel_path=?",
+            (new_rel, mtime, size, f"moved from {old_rel}", old_rel),
+        )
+
+
+def restore_book(conn: sqlite3.Connection, rel_path: str):
+    """Previously missing file is back at the same path, unchanged."""
+    conn.execute(
+        "UPDATE books SET status='indexed', note='' WHERE rel_path=? AND status='missing'",
+        (rel_path,),
+    )
 
 
 def stats() -> dict:
     with connect() as conn:
         books = conn.execute("SELECT COUNT(*) c FROM books WHERE status='indexed'").fetchone()["c"]
-        skipped = conn.execute("SELECT COUNT(*) c FROM books WHERE status!='indexed'").fetchone()["c"]
+        missing = conn.execute("SELECT COUNT(*) c FROM books WHERE status='missing'").fetchone()["c"]
+        skipped = conn.execute("SELECT COUNT(*) c FROM books WHERE status NOT IN ('indexed','missing')").fetchone()["c"]
         chunks = conn.execute("SELECT COUNT(*) c FROM chunks").fetchone()["c"]
         last = conn.execute("SELECT MAX(ingested_at) m FROM books").fetchone()["m"]
-    return {"books": books, "skipped": skipped, "chunks": chunks, "last_ingested": last}
+    return {"books": books, "missing": missing, "skipped": skipped, "chunks": chunks, "last_ingested": last}
 
 
 def list_problematic(limit=500) -> list[dict]:
@@ -142,7 +177,8 @@ def _load_matrix_from_db() -> tuple[np.ndarray, list[dict]]:
         rows = conn.execute(
             """SELECT c.id cid, c.embedding, c.chapter, c.chapter_idx, c.page_start, c.page_end,
                       c.text, b.id bid, b.rel_path, b.title, b.authors, b.format
-               FROM chunks c JOIN books b ON b.id=c.book_id WHERE b.status='indexed'
+               FROM chunks c JOIN books b ON b.id=c.book_id
+               WHERE b.status IN ('indexed','missing')
                ORDER BY c.id"""
         ).fetchall()
     meta_rows = [dict(r) for r in rows]
@@ -167,7 +203,8 @@ def load_vectors() -> tuple[np.ndarray, list[dict]]:
             meta_rows = json.loads(data["meta"].tobytes().decode())
             with connect() as conn:
                 count = conn.execute(
-                    "SELECT COUNT(*) c FROM chunks c JOIN books b ON b.id=c.book_id WHERE b.status='indexed'"
+                    """SELECT COUNT(*) c FROM chunks c JOIN books b ON b.id=c.book_id
+                       WHERE b.status IN ('indexed','missing')"""
                 ).fetchone()["c"]
             if count == len(meta_rows):
                 return mat, meta_rows
