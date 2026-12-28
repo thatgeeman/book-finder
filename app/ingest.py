@@ -154,6 +154,12 @@ def _embed_and_store(rel: str, mtime: float, size: int, book) -> None:
     """Owner-thread only: embed a book's chunks and commit in one transaction."""
     with store.connect() as conn:
         if book.chunks:
+            from .text_utils import book_tags
+
+            chapters = list(dict.fromkeys(c.chapter for c in book.chunks))
+            df, docs = store.tag_corpus()
+            book.tags = book_tags(book.title, chapters, [c.text for c in book.chunks],
+                                  df=df, docs=docs)
             # Embed with a contextual header (book > chapter) so chapter
             # openers and topical queries match strongly; raw text is stored
             # untouched for snippets.
@@ -338,6 +344,10 @@ class IngestionJob:
                             st["done"] += 1
 
             store.rebuild_vector_cache()
+            try:
+                store.refresh_tag_corpus()
+            except Exception:
+                pass
             if st["state"] == "running":
                 st["state"] = "done"
         except Exception as e:

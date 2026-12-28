@@ -21,6 +21,11 @@ preparatory chapters when the topic requires background.
   synced folder (Drive/Dropbox/iCloud) gives you a ready index on every machine
 - Zero-config web UI: search, copy paths or open the file location directly
   from results
+- Search & plan history: repeat queries are served from stored results and
+  stored plans (invalidated automatically when the index changes), browsable
+  at `/history` with a clickable tag cloud
+- Library overview at `/library`: ingested books with idf-damped topic tags,
+  plus the pending queue
 - Optional reading plans through any OpenAI-compatible endpoint (OpenAI,
   OpenRouter, local servers like Ollama or LM Studio), with an editable
   system prompt and a JSONL call log

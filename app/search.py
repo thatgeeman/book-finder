@@ -13,7 +13,9 @@ CHUNK_POOL = 48  # raw vectors pulled per query before chapter aggregation
 
 
 def _tokens(q: str) -> list[str]:
-    return [t for t in re.split(r"[^a-z0-9+#]+", q.lower()) if len(t) >= 2]
+    from .text_utils import tokenize
+
+    return tokenize(q, drop_stopwords=False, min_len=2)
 
 
 def search(query: str, k: int = 12) -> dict:

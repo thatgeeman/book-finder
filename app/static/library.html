@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>book-finder — library</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel2: #1e222b; --border: #2a2f3a;
+    --text: #e6e8ee; --dim: #9aa3b2; --accent: #6ea8fe; --accent2: #4cc38a;
+    --warn: #f0b429; --err: #e5534b;
+  }
+  * { box-sizing: border-box; }
+  body { max-width: 900px; margin: 0 auto; padding: 24px 20px 80px; background: var(--bg);
+         color: var(--text); font: 15px/1.6 -apple-system, "SF Pro Text", "Segoe UI", sans-serif; }
+  a { color: var(--accent); text-decoration: none; }
+  h1 { font-size: 21px; margin-bottom: 4px; }
+  h2 { font-size: 15px; margin: 26px 0 10px; }
+  .sub { color: var(--dim); font-size: 13px; }
+  #filter { width: 100%; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 10px 14px; font-size: 15px; color: var(--text);
+    outline: none; margin-top: 8px; }
+  #filter:focus { border-color: var(--accent); }
+  .row { display: flex; align-items: baseline; gap: 10px; background: var(--panel);
+         border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px;
+         margin-bottom: 8px; flex-wrap: wrap; }
+  .t { font-weight: 600; }
+  .fmt { font-size: 11px; color: var(--dim); border: 1px solid var(--border);
+         border-radius: 4px; padding: 0 5px; }
+  .meta { color: var(--dim); font-size: 12px; }
+  .path { color: var(--dim); font-size: 11.5px; width: 100%; word-break: break-all;
+          font-family: ui-monospace, Menlo, monospace; opacity: .8; }
+  .chip { font-size: 11px; background: #16324a; color: #8fc1ff; border-radius: 10px;
+          padding: 1px 8px; display: inline-flex; align-items: center; gap: 4px; }
+  .chip .x { visibility: hidden; cursor: pointer; color: #ffb3b3; font-weight: 700; }
+  .chip:hover .x { visibility: visible; }
+  .chip .x:hover { color: #ff6b6b; }
+  .state { font-size: 11px; border-radius: 10px; padding: 1px 8px; }
+  .state.new { background: #16324a; color: #8fc1ff; }
+  .state.changed { background: #3a2f10; color: var(--warn); }
+  .state.skipped, .state.error, .state.missing { background: #3a1c1c; color: var(--err); }
+  .count { color: #0b1220; background: var(--accent2); border-radius: 10px;
+           font-size: 11px; padding: 1px 8px; font-weight: 600; }
+  .count.pending { background: var(--warn); }
+</style>
+</head>
+<body>
+  <h1><a href="/">book-finder</a> · library</h1>
+  <div class="sub" id="statsline"></div>
+
+  <h2><span class="count pending" id="pcount"></span> pending — on disk, not ingested yet</h2>
+  <div id="pending"></div>
+
+  <h2><span class="count" id="icount"></span> ingested</h2>
+  <input id="filter" placeholder="filter by title, author, tag or path…">
+  <div id="ingested" style="margin-top:12px"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => (s||"").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let DOCS = [];
+
+function rowPending(p){
+  return `<div class="row"><span class="t">${esc(p.rel_path.split("/").pop())}</span>
+    <span class="state ${p.state}">${p.state}</span><span class="meta">index on next sync</span>
+    <span class="path">${esc(p.rel_path)}</span></div>`;
+}
+function rowDoc(d){
+  const chips = (d.tags||[]).map(t =>
+    `<span class="chip">${esc(t)}<span class="x" title="remove tag"
+      onclick="removeTag(event, '${d.rel_path.replace(/'/g,"\\'")}', '${t.replace(/'/g,"\\'")}', this)">×</span></span>`
+  ).join("");
+  const state = d.status !== "indexed" ? `<span class="state ${d.status}">${d.status}</span>` : "";
+  return `<div class="row">
+    <span class="t">${esc(d.title)}</span><span class="fmt">${d.format}</span>${state}
+    <span class="meta">${(d.authors||"").slice(0,60)}</span>
+    <span class="meta">${d.chunks} chunks</span>${chips}
+    <span class="path">${esc(d.rel_path)}</span></div>`;
+}
+const TOKEN = (document.querySelector('meta[name=bf-token]') || {}).content || "";
+async function removeTag(ev, relPath, tag, el){
+  ev.stopPropagation();
+  const r = await fetch("/api/books/tags/remove", {
+    method: "POST",
+    headers: {"Content-Type": "application/json", "X-Book-Finder-Token": TOKEN},
+    body: JSON.stringify({rel_path: relPath, tag}),
+  });
+  if (!r.ok) return;
+  const d = await r.json();
+  const doc = DOCS.find(x => x.rel_path === relPath);
+  if (doc) doc.tags = d.tags;
+  el.parentElement.remove();
+}
+function applyFilter(){
+  const q = $("filter").value.trim().toLowerCase();
+  const rows = q ? DOCS.filter(d =>
+    (d.title||"").toLowerCase().includes(q) ||
+    (d.authors||"").toLowerCase().includes(q) ||
+    (d.rel_path||"").toLowerCase().includes(q) ||
+    (d.tags||[]).some(t => t.includes(q))) : DOCS;
+  $("ingested").innerHTML = rows.length ? rows.map(rowDoc).join("")
+    : `<div class="sub">no documents match.</div>`;
+}
+
+(async () => {
+  const d = await (await fetch("/api/documents")).json();
+  DOCS = d.ingested;
+  const tags = new Set(); DOCS.forEach(x => (x.tags||[]).forEach(t => tags.add(t)));
+  $("statsline").textContent =
+    `${DOCS.length} ingested · ${tags.size} distinct topic tags · ${d.pending.length} pending`;
+  $("pcount").textContent = d.pending.length;
+  $("icount").textContent = DOCS.length;
+  $("pending").innerHTML = d.pending.length ? d.pending.map(rowPending).join("")
+    : `<div class="sub">nothing pending — everything on disk is ingested.</div>`;
+  applyFilter();
+  $("filter").addEventListener("input", applyFilter);
+})();
+</script>
+</body>
+</html>

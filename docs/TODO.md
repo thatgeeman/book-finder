@@ -28,6 +28,15 @@ to **Done** as they land; keep this file current with the code.
 
 ## Done
 
+- [x] History: `searches` + `plans` tables (dual-written with JSONL), repeat
+      queries served cached (`cached:true`) — index-size-guarded so ingestion
+      invalidates; `/history` with tag cloud, tabs and 5-per-page pagination
+- [x] `/library`: ingested documents with idf-damped topic tags (NLTK
+      stopwords) + startup backfill; pending queue from the diff
+- [x] NLTK for stopword lexicon/token processing (regex fallback offline)
+- [x] Collapsible AI plans (history + live search page); per-book topic tags
+      removable via hover-× chips (`/api/books/tags/remove`, `tags IS NULL / []`
+      semantics keep user deletions from being re-backfilled)
 - [x] Results grouped per book (`groups` in the API), collapsible book
       sections in the UI (top group open), LLM prompt receives the same
       book-bucketed layout with continuous chapter numbering

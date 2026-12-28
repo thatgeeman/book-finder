@@ -38,6 +38,10 @@
   #plan { background: var(--panel); border: 1px solid var(--accent2); border-radius: 10px;
           padding: 14px 18px; margin-bottom: 18px; font-size: 14px; white-space: pre-wrap; }
   #plan h2 { font-size: 14px; color: var(--accent2); margin: 2px 0 8px; }
+  .planhead { cursor: pointer; color: var(--accent2); font-size: 14px; user-select: none; }
+  .planhead:hover { filter: brightness(1.2); }
+  #planchev { display: inline-block; width: 14px; }
+  #plantext { margin-top: 8px; white-space: pre-wrap; }
   .card { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px;
           padding: 12px 16px; margin-bottom: 10px; position: relative; }
   .card:hover { border-color: #3a4250; }
@@ -89,7 +93,7 @@
   <div class="bar">
     <div>
       <h1>book<span class="b">·</span>finder</h1>
-      <div class="sub"><span id="dir"></span> · <a href="/docs" style="color:var(--accent)">implementation docs</a> · <a href="/settings" style="color:var(--accent)">settings</a> · <a href="#" id="issues" target="_blank" rel="noopener" style="color:var(--accent)">report issue</a> · <a href="#" id="diag" style="color:var(--accent)">copy diagnostics</a></div>
+      <div class="sub"><span id="dir"></span> · <a href="/docs" style="color:var(--accent)">implementation docs</a> · <a href="/settings" style="color:var(--accent)">settings</a> · <a href="/history" style="color:var(--accent)">history</a> · <a href="/library" style="color:var(--accent)">library</a> · <a href="#" id="issues" target="_blank" rel="noopener" style="color:var(--accent)">report issue</a> · <a href="#" id="diag" style="color:var(--accent)">copy diagnostics</a></div>
     </div>
     <div>
       <button id="rebuild" title="Re-index every book from scratch">↻ full rebuild</button>
@@ -198,7 +202,10 @@ function render(data, q){
   const el = $("results");
   if (data.reading_plan){
     $("plan").style.display = "block";
-    $("plan").innerHTML = "<h2>AI reading plan</h2>" + esc(data.reading_plan);
+    $("plan").innerHTML =
+      `<div class="planhead" onclick="togglePlan()"><span id="planchev">▾</span> <b>AI reading plan</b>` +
+      `${data.plan_cached ? '<span class="meta" style="margin-left:8px">· stored</span>' : ""}</div>` +
+      `<div id="plantext">${esc(data.reading_plan)}</div>`;
   } else { $("plan").style.display = "none"; }
   if (!data.results.length){
     el.innerHTML = `<div class="empty">No matches yet. ${data.chunks_searched===0 ?
@@ -268,6 +275,7 @@ async function doSearch(){
     const url = `/api/search?q=${encodeURIComponent(q)}&k=12` + ($("llm").checked ? "&llm=1" : "");
     const data = await (await fetch(url)).json();
     $("meta").textContent = `${data.chunks_searched.toLocaleString()} chunks searched in ${data.ms} ms` +
+      (data.cached ? " (stored result)" : "") +
       (data.results.length ? ` · top ${data.results.length} chapters` : "");
     render(data, q);
   }catch(e){ $("meta").textContent = "search failed: " + e; }
@@ -279,6 +287,12 @@ $("stopsync").onclick = async () => {
   await post("/api/ingest/stop").catch(() => {});
   $("stopsync").disabled = false;
 };
+function togglePlan(){
+  const t = $("plantext"), c = $("planchev");
+  const hidden = t.style.display === "none";
+  t.style.display = hidden ? "block" : "none";
+  c.textContent = hidden ? "▾" : "▸";
+}
 $("diag").onclick = async e => {
   e.preventDefault();
   try {

@@ -106,15 +106,22 @@ def _count_chapters(groups: list[dict]) -> int:
 
 
 def _log(entry: dict) -> None:
+    """Dual-write the call to the JSONL file and the plans table."""
     try:
         LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
         with LOG_PATH.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except OSError:
         pass  # logging must never break search
+    try:
+        from . import store
+
+        store.save_plan(entry)
+    except Exception:
+        pass
 
 
-def reading_plan(query: str, groups: list[dict]) -> str | None:
+def reading_plan(query: str, groups: list[dict], chunks_count: int | None = None) -> str | None:
     system = load_system_prompt()
     refs_text, num_refs = _format_references(groups)
     user = f"Topic: {query}\n\nReferences, grouped by book:\n\n{refs_text}"
@@ -128,6 +135,7 @@ def reading_plan(query: str, groups: list[dict]) -> str | None:
         "model": config.LLM_MODEL,
         "query": query,
         "num_refs": num_refs,
+        "chunks_count": chunks_count,
         "user_message": user,
     }
     t0 = time.time()

@@ -21,7 +21,10 @@ Local webapp: semantic chapter-level search over a Google-Drive-synced book libr
   Never hardcode user-specific paths anywhere; keep the repo publishable.
 - `app/extractor.py` — PDF (PyMuPDF TOC, page-window fallback) and EPUB (heading
   splits) into chapter-level chunks with page ranges.
-- `app/store.py` — SQLite (`books`, `chunks`, `meta`) + `vectors.npz` derived cache.
+- `app/store.py` — SQLite (`books`, `chunks`, `meta`, `plans`, `searches`) +
+  `vectors.npz` derived cache. Search results cache by (normalized query, k,
+  chunk count); plans reuse by (query, model, chunk count) — keep both guards
+  intact (index-size invalidation).
 - `app/ingest.py` — disk scan (skips hidden dirs; `.rag` is never ingested), diffing,
   background ingest thread, embedding via fastembed (`BAAI/bge-small-en-v1.5`, pinned).
   Parallel pipeline: `ingest.workers` extraction *processes* (GIL-proof) feed the
@@ -29,6 +32,8 @@ Local webapp: semantic chapter-level search over a Google-Drive-synced book libr
 - `app/search.py` — numpy cosine search, chapter aggregation, title keyword boost,
   per-book grouping (flat `results` plus `groups`; both the UI and the LLM plan
   use the grouped view).
+- `app/text_utils.py` — tokenizer + NLTK stopwords (offline fallback), topic-tag
+  extraction with idf damping (`meta.tag_corpus` snapshot refreshed per sync).
 - `app/llm.py` — optional reading plan through any OpenAI-compatible endpoint;
   system prompt in `prompts/reading_plan.system.txt`, call log at
   `<rag_dir>/logs/reading_plans.jsonl` (never log API keys). Must stay

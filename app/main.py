@@ -68,6 +68,25 @@ def require_token(x_book_finder_token: str | None = Header(None)) -> None:
 @app.on_event("startup")
 def startup():
     store.init_db()
+    try:
+        from .llm import LOG_PATH
+
+        store.backfill_plans_from_jsonl(LOG_PATH)
+    except Exception:
+        pass
+    import threading
+
+    def backfill_book_tags():
+        from .text_utils import book_tags
+
+        for book_id in store.books_missing_tags():
+            try:
+                title, chapters, texts = store.book_text_for_tags(book_id)
+                store.set_book_tags(book_id, book_tags(title, chapters, texts))
+            except Exception:
+                pass
+
+    threading.Thread(target=backfill_book_tags, daemon=True).start()
 
 
 def _serve_with_token(filename: str) -> HTMLResponse:
@@ -235,9 +254,29 @@ def stop_ingest():
 @app.get("/api/search")
 def api_search(q: str = Query(..., min_length=1), k: int = Query(12, ge=1, le=50),
                llm: bool = Query(False)):
-    out = search(q, k=k)
+    from .config import LLM_MODEL
+
+    qn = store.normalize_query(q)
+    chunks_now = store.chunk_count()
+
+    cached = store.find_search(qn, k, chunks_now)
+    if cached is not None:
+        out = cached
+        out["chunks_searched"] = chunks_now
+    else:
+        out = search(q, k=k)
+        store.upsert_search(q, k, out["ms"], chunks_now, out)
+        out["cached"] = False
+
     if llm and out.get("groups"):
-        out["reading_plan"] = reading_plan(q, out["groups"])
+        # repeat query on an unchanged index: reuse the stored plan instead
+        # of re-invoking the model
+        plan = store.find_plan(qn, LLM_MODEL, chunks_now)
+        if plan:
+            out["reading_plan"] = plan
+            out["plan_cached"] = True
+        else:
+            out["reading_plan"] = reading_plan(q, out["groups"], chunks_now)
     return out
 
 
@@ -295,6 +334,44 @@ def diagnostics():
     }
 
 
+@app.get("/api/plans")
+def plans(page: int = Query(0, ge=0), per_page: int = Query(5, ge=1, le=50),
+          tag: str = Query("")):
+    """Reading-plan history (stored calls, never re-invokes the model)."""
+    return store.list_plans(page=page, per_page=per_page, tag=tag.strip())
+
+
+@app.get("/api/plans/tags")
+def plans_tags():
+    return {"tags": store.query_tags()}
+
+
+@app.get("/api/searches")
+def searches(page: int = Query(0, ge=0), per_page: int = Query(5, ge=1, le=50),
+             tag: str = Query("")):
+    """Search history; repeat queries re-served from here without re-searching."""
+    return store.list_searches(page=page, per_page=per_page, tag=tag.strip())
+
+
+@app.get("/history")
+def history_page():
+    return _serve_with_token("history.html")
+
+
+@app.get("/library")
+def library_page():
+    return _serve_with_token("library.html")
+
+
+@app.get("/api/documents")
+def documents():
+    """Ingested documents (with topic tags) plus the pending queue."""
+    diff = compute_diff() if BOOKS_DIR.exists() else {"new": [], "changed": [], "missing": [], "moved": []}
+    pending = [{"rel_path": p, "state": "new"} for p in diff["new"]]
+    pending += [{"rel_path": p, "state": "changed"} for p in diff["changed"]]
+    return {"ingested": store.list_documents(), "pending": pending}
+
+
 @app.get("/api/books/missing")
 def missing_books():
     """Indexed books whose files are gone from disk, with relink candidates."""
@@ -323,6 +400,18 @@ def relink_book(payload: dict = Body(...)):
         store.relocate_book(conn, old, new)  # times kept -> shows as changed next diff
     return {"relocated": True, "old": old, "new": new,
             "will_reindex_on_next_sync": True}
+
+
+@app.post("/api/books/tags/remove", dependencies=[Depends(require_token)])
+def remove_tag(payload: dict = Body(...)):
+    rel_path = str(payload.get("rel_path", ""))
+    tag = str(payload.get("tag", "")).strip()
+    if not rel_path or not tag:
+        raise HTTPException(400, "rel_path and tag are required")
+    remaining = store.remove_book_tag(rel_path, tag)
+    if remaining is None:
+        raise HTTPException(404, "book not found")
+    return {"rel_path": rel_path, "tags": remaining}
 
 
 @app.get("/api/books/problematic")

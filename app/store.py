@@ -34,6 +34,31 @@ CREATE TABLE IF NOT EXISTS chunks(
   text TEXT, embedding BLOB
 );
 CREATE INDEX IF NOT EXISTS idx_chunks_book ON chunks(book_id);
+CREATE TABLE IF NOT EXISTS plans(
+  id INTEGER PRIMARY KEY,
+  ts TEXT NOT NULL,
+  base_url TEXT, model TEXT,
+  query TEXT NOT NULL,
+  num_refs INTEGER,
+  user_message TEXT,
+  plan TEXT,
+  ok INTEGER DEFAULT 0,
+  latency_ms INTEGER,
+  error TEXT,
+  usage TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_plans_ts ON plans(ts);
+CREATE TABLE IF NOT EXISTS searches(
+  id INTEGER PRIMARY KEY,
+  ts TEXT NOT NULL,
+  query TEXT NOT NULL,
+  query_norm TEXT NOT NULL,
+  k INTEGER,
+  ms INTEGER,
+  chunks_searched INTEGER,
+  results TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_searches_norm ON searches(query_norm, k);
 """
 
 
@@ -48,6 +73,25 @@ def connect() -> sqlite3.Connection:
 def init_db():
     with connect() as conn:
         conn.executescript(SCHEMA)
+        # lightweight migrations for databases created before a column existed
+        plan_cols = {r["name"] for r in conn.execute("PRAGMA table_info(plans)").fetchall()}
+        if "chunks_count" not in plan_cols:
+            conn.execute("ALTER TABLE plans ADD COLUMN chunks_count INTEGER")
+        book_cols = {r["name"] for r in conn.execute("PRAGMA table_info(books)").fetchall()}
+        if "tags" not in book_cols:
+            conn.execute("ALTER TABLE books ADD COLUMN tags TEXT")
+
+
+def normalize_query(q: str) -> str:
+    return " ".join(q.lower().split())
+
+
+def chunk_count() -> int:
+    with connect() as conn:
+        return conn.execute(
+            """SELECT COUNT(*) c FROM chunks c JOIN books b ON b.id=c.book_id
+               WHERE b.status IN ('indexed','missing')"""
+        ).fetchone()["c"]
 
 
 def stored_model() -> str | None:
@@ -72,15 +116,17 @@ def known_files() -> dict[str, tuple[int, float, int, str]]:
 
 
 def save_book(conn: sqlite3.Connection, rel_path: str, mtime: float, size: int, book, vectors: np.ndarray):
+    tags = json.dumps(getattr(book, "tags", None) or [])
     cur = conn.execute(
-        """INSERT INTO books(rel_path, title, authors, format, page_count, mtime, size, status, note, ingested_at)
-           VALUES (?,?,?,?,?,?,?,?,?, datetime('now'))
+        """INSERT INTO books(rel_path, title, authors, format, page_count, mtime, size, status, note, tags, ingested_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?, datetime('now'))
            ON CONFLICT(rel_path) DO UPDATE SET
              title=excluded.title, authors=excluded.authors, format=excluded.format,
              page_count=excluded.page_count, mtime=excluded.mtime, size=excluded.size,
-             status=excluded.status, note=excluded.note, ingested_at=excluded.ingested_at""",
+             status=excluded.status, note=excluded.note, tags=excluded.tags,
+             ingested_at=excluded.ingested_at""",
         (rel_path, book.title, book.authors, book.fmt, book.page_count, mtime, size,
-         "indexed" if book.chunks else "skipped", book.note),
+         "indexed" if book.chunks else "skipped", book.note, tags),
     )
     book_id = conn.execute("SELECT id FROM books WHERE rel_path=?", (rel_path,)).fetchone()["id"]
     conn.execute("DELETE FROM chunks WHERE book_id=?", (book_id,))
@@ -146,6 +192,196 @@ def restore_book(conn: sqlite3.Connection, rel_path: str):
     )
 
 
+# ---------------------------------------------------------------------------
+# reading-plan / search history
+# ---------------------------------------------------------------------------
+
+def save_plan(entry: dict) -> None:
+    with connect() as conn:
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(plans)").fetchall()}
+        if "chunks_count" in cols:
+            conn.execute(
+                """INSERT INTO plans(ts, base_url, model, query, num_refs, user_message,
+                                     plan, ok, latency_ms, error, usage, chunks_count)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    entry.get("ts", ""), entry.get("base_url", ""), entry.get("model", ""),
+                    entry.get("query", ""), entry.get("num_refs", 0),
+                    entry.get("user_message", ""), entry.get("plan"),
+                    1 if entry.get("ok") else 0, entry.get("latency_ms"),
+                    entry.get("error"),
+                    json.dumps(entry.get("usage")) if entry.get("usage") else None,
+                    entry.get("chunks_count"),
+                ),
+            )
+        else:
+            conn.execute(
+                """INSERT INTO plans(ts, base_url, model, query, num_refs, user_message,
+                                     plan, ok, latency_ms, error, usage)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    entry.get("ts", ""), entry.get("base_url", ""), entry.get("model", ""),
+                    entry.get("query", ""), entry.get("num_refs", 0),
+                    entry.get("user_message", ""), entry.get("plan"),
+                    1 if entry.get("ok") else 0, entry.get("latency_ms"),
+                    entry.get("error"),
+                    json.dumps(entry.get("usage")) if entry.get("usage") else None,
+                ),
+            )
+
+
+def find_plan(query_norm: str, model: str, chunks_count: int) -> str | None:
+    """Newest successful plan for the same normalized query, model, and index
+    size. The index-size guard means a plan is never reused after books were
+    added or removed."""
+    with connect() as conn:
+        row = conn.execute(
+            """SELECT plan FROM plans
+               WHERE ok=1 AND lower(trim(query))=lower(trim(?)) AND model=?
+                 AND chunks_count=?
+               ORDER BY ts DESC LIMIT 1""",
+            (query_norm, model, chunks_count),
+        ).fetchone()
+    return row["plan"] if row else None
+
+
+def upsert_search(query: str, k: int, ms: int, chunks_searched: int, out: dict) -> None:
+    import datetime as _dt
+
+    with connect() as conn:
+        conn.execute(
+            """INSERT INTO searches(ts, query, query_norm, k, ms, chunks_searched, results)
+               VALUES (?,?,?,?,?,?,?)
+               ON CONFLICT(query_norm, k) DO UPDATE SET
+                 ts=excluded.ts, query=excluded.query, ms=excluded.ms,
+                 chunks_searched=excluded.chunks_searched, results=excluded.results""",
+            (
+                _dt.datetime.now(_dt.timezone.utc).isoformat(), query,
+                normalize_query(query), k, ms, chunks_searched,
+                json.dumps({"results": out.get("results", []), "groups": out.get("groups", [])},
+                           ensure_ascii=False),
+            ),
+        )
+
+
+def find_search(query_norm: str, k: int, chunks_count: int) -> dict | None:
+    """Stored result iff it was computed against the same index size."""
+    with connect() as conn:
+        row = conn.execute(
+            """SELECT ms, results FROM searches
+               WHERE query_norm=? AND k=? AND chunks_searched=?""",
+            (query_norm, k, chunks_count),
+        ).fetchone()
+    if not row:
+        return None
+    data = json.loads(row["results"])
+    data["cached"] = True
+    data["ms"] = row["ms"]
+    return data
+
+
+def list_searches(page: int = 0, per_page: int = 5, tag: str = "") -> dict:
+    where, args = "WHERE 1=1", []
+    if tag:
+        where += " AND lower(query) LIKE ?"
+        args.append(f"%{tag.lower()}%")
+    with connect() as conn:
+        total = conn.execute(f"SELECT COUNT(*) c FROM searches {where}", args).fetchone()["c"]
+        rows = conn.execute(
+            f"""SELECT id, ts, query, k, ms, chunks_searched, results
+                FROM searches {where} ORDER BY ts DESC LIMIT ? OFFSET ?""",
+            args + [per_page, page * per_page],
+        ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        data = json.loads(d.pop("results"))
+        groups = data.get("groups", [])
+        d["books"] = [g.get("book_title", "") for g in groups[:4]]
+        d["chapters"] = sum(len(g.get("chapters", [])) for g in groups)
+        d["results"] = data
+        out.append(d)
+    return {"total": total, "page": page, "per_page": per_page, "searches": out}
+
+
+def backfill_plans_from_jsonl(jsonl_path) -> int:
+    """Import plan calls logged before the plans table existed (dedupe by
+    ts+query+model). Returns the number imported."""
+    path = Path(jsonl_path)
+    if not path.exists():
+        return 0
+    imported = 0
+    with connect() as conn:
+        known = {
+            (r["ts"], r["query"], r["model"])
+            for r in conn.execute("SELECT ts, query, model FROM plans").fetchall()
+        }
+        rows = []
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            key = (e.get("ts", ""), e.get("query", ""), e.get("model", ""))
+            if key in known or not key[0]:
+                continue
+            rows.append((
+                e.get("ts", ""), e.get("base_url", ""), e.get("model", ""),
+                e.get("query", ""), e.get("num_refs", 0), e.get("user_message", ""),
+                e.get("plan"), 1 if e.get("ok") else 0, e.get("latency_ms"),
+                e.get("error"), json.dumps(e.get("usage")) if e.get("usage") else None,
+            ))
+        conn.executemany(
+            """INSERT INTO plans(ts, base_url, model, query, num_refs, user_message,
+                                 plan, ok, latency_ms, error, usage)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            rows,
+        )
+        imported = len(rows)
+    return imported
+
+
+def list_plans(page: int = 0, per_page: int = 5, tag: str = "") -> dict:
+    """Successful plans only, newest first."""
+    where = "WHERE ok=1"
+    args: list = []
+    if tag:
+        where += " AND lower(query) LIKE ?"
+        args.append(f"%{tag.lower()}%")
+    with connect() as conn:
+        total = conn.execute(f"SELECT COUNT(*) c FROM plans {where}", args).fetchone()["c"]
+        rows = conn.execute(
+            f"""SELECT id, ts, base_url, model, query, plan, latency_ms
+                FROM plans {where} ORDER BY ts DESC LIMIT ? OFFSET ?""",
+            args + [per_page, page * per_page],
+        ).fetchall()
+    return {
+        "total": total,
+        "page": page,
+        "per_page": per_page,
+        "plans": [dict(r) for r in rows],
+    }
+
+
+def query_tags(limit: int = 40) -> list[dict]:
+    """Aggregate query terms from searches and successful plans into
+    {tag, count} pairs. Terms are stopword-filtered via NLTK (text_utils)."""
+    from collections import Counter
+
+    from .text_utils import tokenize
+
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT query, 0 boost FROM searches "
+            "UNION ALL SELECT query, 1 boost FROM plans WHERE ok=1"
+        ).fetchall()
+    counts: Counter = Counter()
+    for r in rows:
+        for w in set(tokenize(r["query"] or "")):
+            counts[w] += 1 + r["boost"]
+    return [{"tag": t, "count": c} for t, c in counts.most_common(limit)]
+
+
 def stats() -> dict:
     with connect() as conn:
         books = conn.execute("SELECT COUNT(*) c FROM books WHERE status='indexed'").fetchone()["c"]
@@ -154,6 +390,119 @@ def stats() -> dict:
         chunks = conn.execute("SELECT COUNT(*) c FROM chunks").fetchone()["c"]
         last = conn.execute("SELECT MAX(ingested_at) m FROM books").fetchone()["m"]
     return {"books": books, "missing": missing, "skipped": skipped, "chunks": chunks, "last_ingested": last}
+
+
+def list_documents() -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute(
+            """SELECT b.rel_path, b.title, b.authors, b.format, b.status, b.note,
+                      b.tags, b.ingested_at, COUNT(c.id) chunks
+               FROM books b LEFT JOIN chunks c ON c.book_id=b.id
+               GROUP BY b.id ORDER BY b.ingested_at DESC"""
+        ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["tags"] = json.loads(d["tags"]) if d.get("tags") else []
+        except ValueError:
+            d["tags"] = []
+        out.append(d)
+    return out
+
+
+def books_missing_tags() -> list[int]:
+    # '[]' is NOT recomputed: an empty list means the user deleted every tag
+    # deliberately; NULL means never computed (pre-tags databases).
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT id FROM books WHERE status='indexed' AND tags IS NULL"
+        ).fetchall()
+    return [r["id"] for r in rows]
+
+
+def remove_book_tag(rel_path: str, tag: str) -> list[str] | None:
+    """Remove one topic tag from a book. Returns the remaining tags, or None
+    if the book is unknown. Empty results persist as '[]' (never backfilled)."""
+    with connect() as conn:
+        row = conn.execute("SELECT id, tags FROM books WHERE rel_path=?",
+                           (rel_path,)).fetchone()
+        if not row:
+            return None
+        try:
+            tags = json.loads(row["tags"]) if row["tags"] else []
+        except ValueError:
+            tags = []
+        tags = [t for t in tags if t != tag]
+        conn.execute("UPDATE books SET tags=? WHERE id=?",
+                     (json.dumps(tags), row["id"]))
+        return tags
+
+
+def tag_corpus() -> tuple[dict, int]:
+    """(df table, doc count) snapshot for idf-damped tag extraction."""
+    with connect() as conn:
+        row = conn.execute("SELECT value FROM meta WHERE key='tag_corpus'").fetchone()
+    if not row:
+        return {}, 0
+    try:
+        data = json.loads(row["value"])
+        return data.get("df", {}), int(data.get("docs", 0))
+    except ValueError:
+        return {}, 0
+
+
+def refresh_tag_corpus() -> None:
+    """Recompute the term document-frequency snapshot over all books.
+    Distinct terms per book; kept under meta so ingest uses fresh damping."""
+    from collections import Counter
+
+    from .text_utils import _DOMAIN_FILLER, tokenize
+
+    df: Counter = Counter()
+    docs = 0
+    with connect() as conn:
+        book_rows = conn.execute(
+            "SELECT id, title FROM books WHERE status IN ('indexed','missing')"
+        ).fetchall()
+    for brow in book_rows:
+        _title, chapters, texts = book_text_for_tags(brow["id"])
+        terms = set(t for t in tokenize(" ".join([brow["title"] or ""] + chapters + texts))
+                    if t not in _DOMAIN_FILLER)
+        for t in terms:
+            df[t] += 1
+        docs += 1
+    with connect() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES ('tag_corpus', ?)",
+            (json.dumps({"df": dict(df.most_common(20000)), "docs": docs}),),
+        )
+
+
+def set_book_tags(book_id: int, tags: list[str]) -> None:
+    with connect() as conn:
+        conn.execute("UPDATE books SET tags=? WHERE id=?",
+                     (json.dumps(tags), book_id))
+
+
+def book_text_for_tags(book_id: int) -> tuple[str, list[str], list[str]]:
+    """(title, chapter titles, chunk texts) for keyword extraction."""
+    with connect() as conn:
+        b = conn.execute("SELECT title FROM books WHERE id=?", (book_id,)).fetchone()
+        rows = conn.execute(
+            "SELECT chapter, text FROM chunks WHERE book_id=?", (book_id,)
+        ).fetchall()
+    title = b["title"] if b else ""
+    chapters = []
+    seen = set()
+    texts = []
+    for r in rows:
+        c = r["chapter"] or ""
+        if c not in seen:
+            seen.add(c)
+            chapters.append(c)
+        texts.append(r["text"] or "")
+    return title, chapters, texts
 
 
 def list_problematic(limit=500) -> list[dict]:

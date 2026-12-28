@@ -180,6 +180,22 @@ excerpt, and the library-relative path of every result.
 
 ### Reading plans (optional)
 
+Search results and plans are persisted (tables `searches` and `plans`,
+plus the JSONL plan log). A repeated query hits `find_search`: the stored
+result is returned when it was computed against the same chunk count —
+any ingestion activity invalidates it automatically and the response says
+`cached: true|false`. A repeated `llm=1` request likewise reuses the stored
+plan when model and index size match (`find_plan`), so re-rendering history
+never calls the model again. `/history` browses both (5 per page with a
+clickable, NLTK-stopword-filtered tag cloud aggregated from all queries).
+
+Topic tags per book are extracted at ingest from title, chapter titles and
+body text (5x/3x/1x weighting, NLTK stopwords plus a book-structure filler
+list), damped by an idf snapshot (`meta.tag_corpus`, refreshed after each
+sync) so corpus-generic words lose to book-specific topics. Books ingested
+before tags existed are backfilled in a startup thread. The `/library` page
+lists ingested documents with their tags and the pending queue from the diff.
+
 When enabled, up to 6 books are formatted as banner-separated groups with
 their chapters numbered continuously across books, and sent to any
 OpenAI-compatible chat endpoint (`llm.base_url`, `llm.model`).
@@ -214,6 +230,10 @@ without the LLM. To use Ollama, set `base_url` to
 | `/api/books/problematic` | GET | Books skipped or failed during ingestion |
 | `/api/books/missing` | GET | Missing-from-disk books (index kept) with relink candidates |
 | `/api/books/relink` | POST | Repoint a missing book to a re-provided file; re-indexes on next sync if changed |
+| `/api/searches` | GET | Stored search history (results replay, no re-search) |
+| `/api/plans` | GET | Stored reading plans |
+| `/api/plans/tags` | GET | Tag cloud aggregate over all queries |
+| `/api/documents` | GET | Ingested books with topic tags plus the pending queue |
 
 `reveal` resolves the path and requires it to stay inside `books_dir`,
 preventing path traversal, including symlinks pointing out of
