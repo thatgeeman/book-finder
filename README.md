@@ -15,7 +15,8 @@ preparatory chapters when the topic requires background.
   with page-range tracking, so results point to exact locations
 - Fully local and offline: no API keys or cloud services (a one-time model
   download is the only network access)
-- Incremental indexing: rescans only added/changed/removed books
+- Incremental indexing: rescans only added/changed/removed books; parallel
+  extraction across worker processes with single-writer SQLite commits
 - Portable index: stored as SQLite + NumPy inside the library itself, so a
   synced folder (Drive/Dropbox/iCloud) gives you a ready index on every machine
 - Zero-config web UI: search, copy paths or open the file location directly
@@ -60,6 +61,7 @@ details box with the HTTP status, latency, model reply, or the full error body.
 | `rag_dir` | `<books_dir>/.rag` | Index storage; keep inside the library to sync it |
 | `embedding_model` | `BAAI/bge-small-en-v1.5` | Changing forces a full re-index |
 | `host` / `port` | `127.0.0.1` / `8181` | Web server binding (no authentication) |
+| `ingest.workers` | 2 | Parallel extraction processes (1 = serial) |
 | `llm.base_url` / `llm.api_key` / `llm.model` | OpenAI / empty / `gpt-4o-mini` | Optional reading-plan generation |
 
 Every key can also be overridden with an environment variable (`BOOKS_DIR`,
@@ -104,6 +106,17 @@ cloud drive; searching concurrently is safe.
 | `/api/ingest/status` | GET | Live ingestion progress |
 | `/api/reveal?path=…` | POST | Reveal a book in the file manager |
 | `/api/books/problematic` | GET | Books skipped/failed during ingestion |
+
+## Contributing
+
+- **Report a bug**: use the [bug report form](../../issues/new?template=bug_report.yml).
+  In the app, click *copy diagnostics* in the header first — it puts versions,
+  config (secrets excluded), index stats and recent ingestion errors on your
+  clipboard, ready to paste.
+- **Request a feature**: use the
+  [feature request form](../../issues/new?template=feature_request.yml); skim
+  [docs/TODO.md](docs/TODO.md) first.
+- Code: see *Development* below and [AGENTS.md](AGENTS.md) for conventions.
 
 ## Development
 

@@ -1,12 +1,20 @@
-"""Library scanning and background ingestion with progress reporting."""
+"""Library scanning and background ingestion with progress reporting.
+
+Ingestion is a pipeline: N worker *processes* extract books in parallel
+(text cleaning is CPU-bound Python, so threads would not parallelize it),
+while the single owner thread embeds and commits results one book at a
+time. All database writes happen on the owner thread, so SQLite stays
+single-writer and no file-lock coordination is needed beyond its own WAL."""
 from __future__ import annotations
 
+import concurrent.futures as cf
 import threading
 import traceback
 from pathlib import Path
 
 import numpy as np
 
+from . import config, store
 from .config import (
     BOOK_EXTENSIONS,
     BOOKS_DIR,
@@ -14,7 +22,6 @@ from .config import (
     RAG_DIR,
 )
 from .extractor import extract_book
-from . import store
 
 _model = None
 _model_lock = threading.Lock()
@@ -92,6 +99,31 @@ def compute_diff() -> dict:
 # ingestion job
 # ---------------------------------------------------------------------------
 
+def _embed_and_store(rel: str, mtime: float, size: int, book) -> None:
+    """Owner-thread only: embed a book's chunks and commit in one transaction."""
+    with store.connect() as conn:
+        if book.chunks:
+            # Embed with a contextual header (book > chapter) so chapter
+            # openers and topical queries match strongly; raw text is stored
+            # untouched for snippets.
+            header = book.title[:80]
+            vectors = embed_texts(
+                [f"{header} > {c.chapter}\n\n{c.text}" for c in book.chunks]
+            )
+            store.save_book(conn, rel, mtime, size, book, vectors)
+        else:
+            store.mark_book(conn, rel, mtime, size, book.fmt, "skipped",
+                            book.note or "no extractable text")
+
+
+def _extract_worker(rel: str):
+    """Worker process: extract one book fully, no shared state. Runs inside
+    the process pool (module must be importable there, so no closures)."""
+    path = BOOKS_DIR / rel
+    st = path.stat()
+    return rel, st.st_mtime, st.st_size, path.suffix[1:].lower(), extract_book(path)
+
+
 class IngestionJob:
     def __init__(self):
         self.lock = threading.Lock()
@@ -102,12 +134,13 @@ class IngestionJob:
         self.status = {
             "state": "idle",  # idle | running | done | error
             "full": False,
+            "workers": 1,
             "total": 0,
             "done": 0,
             "ok": 0,
             "failed": 0,
             "removed": 0,
-            "current": "",
+            "current": [],
             "started_at": None,
             "finished_at": None,
             "errors": [],
@@ -130,6 +163,7 @@ class IngestionJob:
         st = self.status
         st["state"] = "running"
         st["full"] = full
+        st["workers"] = config.INGEST_WORKERS
         st["started_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
         try:
             store.init_db()
@@ -153,38 +187,63 @@ class IngestionJob:
                 store.delete_books(conn, removed)
             st["removed"] = len(removed)
 
-            for rel in targets:
-                st["current"] = rel
-                path = BOOKS_DIR / rel
+            def handle_error(rel: str, path, exc: Exception):
+                st["failed"] += 1
+                st["errors"].append({"book": rel, "error": f"{type(exc).__name__}: {exc}"[:300]})
+                st["errors"] = st["errors"][-50:]
                 try:
-                    mtime, size = path.stat().st_mtime, path.stat().st_size
-                    book = extract_book(path)
+                    fs = path.stat()
                     with store.connect() as conn:
-                        if book.chunks:
-                            # Embed with a contextual header (book › chapter) so chapter
-                            # openers and topical queries match strongly; raw text is
-                            # stored untouched for snippets.
-                            header = book.title[:80]
-                            vectors = embed_texts(
-                                [f"{header} › {c.chapter}\n\n{c.text}" for c in book.chunks]
-                            )
-                            store.save_book(conn, rel, mtime, size, book, vectors)
-                        else:
-                            store.mark_book(conn, rel, mtime, size, path.suffix[1:].lower(),
-                                            "skipped", book.note or "no extractable text")
-                    st["ok"] += 1
-                except Exception as e:  # keep going, one bad book must not stop the run
-                    st["failed"] += 1
-                    st["errors"].append({"book": rel, "error": f"{type(e).__name__}: {e}"[:300]})
-                    st["errors"] = st["errors"][-50:]
+                        store.mark_book(conn, rel, fs.st_mtime, fs.st_size,
+                                        path.suffix[1:].lower(), "error",
+                                        f"{type(exc).__name__}: {exc}"[:300])
+                except Exception:
+                    pass
+
+            workers = max(1, st["workers"])
+            if workers == 1 or len(targets) < 2:
+                # serial path: simple and avoids pool startup for tiny runs
+                for rel in targets:
+                    st["current"] = [rel]
+                    path = BOOKS_DIR / rel
                     try:
-                        with store.connect() as conn:
-                            store.mark_book(conn, rel, path.stat().st_mtime, path.stat().st_size,
-                                            path.suffix[1:].lower(), "error",
-                                            f"{type(e).__name__}: {e}"[:300])
-                    except Exception:
-                        pass
-                st["done"] += 1
+                        rel_, mtime, size, _fmt, book = _extract_worker(rel)
+                        _embed_and_store(rel_, mtime, size, book)
+                        st["ok"] += 1
+                    except Exception as e:
+                        handle_error(rel, path, e)
+                    st["done"] += 1
+            else:
+                # parallel path: bounded in-flight window, owner consumes as
+                # extractions finish (completion order, not alphabetical)
+                todo = iter(targets)
+                with cf.ProcessPoolExecutor(max_workers=workers) as pool:
+                    inflight: dict[cf.Future, str] = {}
+
+                    def submit_next() -> bool:
+                        try:
+                            rel = next(todo)
+                        except StopIteration:
+                            return False
+                        inflight[pool.submit(_extract_worker, rel)] = rel
+                        return True
+
+                    for _ in range(workers):
+                        submit_next()
+                    while inflight:
+                        st["current"] = sorted(inflight.values())
+                        done, _ = cf.wait(inflight, return_when=cf.FIRST_COMPLETED)
+                        for fut in done:
+                            rel = inflight.pop(fut)
+                            submit_next()
+                            path = BOOKS_DIR / rel
+                            try:
+                                rel_, mtime, size, _fmt, book = fut.result()
+                                _embed_and_store(rel_, mtime, size, book)
+                                st["ok"] += 1
+                            except Exception as e:
+                                handle_error(rel, path, e)
+                            st["done"] += 1
 
             store.rebuild_vector_cache()
             st["state"] = "done"
@@ -193,7 +252,7 @@ class IngestionJob:
             st["message"] = f"{type(e).__name__}: {e}"
             traceback.print_exc()
         finally:
-            st["current"] = ""
+            st["current"] = []
             st["finished_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 

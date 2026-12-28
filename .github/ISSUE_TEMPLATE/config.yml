@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Implementation docs
+    url: https://github.com/thatgeeman/book-finder/blob/main/docs/IMPLEMENTATION.md
+    about: Technical reference — many questions are answered here
+  - name: Work items
+    url: https://github.com/thatgeeman/book-finder/blob/main/docs/TODO.md
+    about: Check whether your idea is already planned

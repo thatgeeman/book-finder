@@ -9,8 +9,9 @@ from pathlib import Path
 
 from . import config
 
-EDITABLE_TOP = {"books_dir", "rag_dir", "embedding_model", "host", "port", "allow_remote", "llm"}
+EDITABLE_TOP = {"books_dir", "rag_dir", "embedding_model", "host", "port", "allow_remote", "llm", "ingest"}
 EDITABLE_LLM = {"base_url", "api_key", "model"}
+EDITABLE_INGEST = {"workers"}
 PLACEHOLDER_KEY = "not-needed"
 
 
@@ -33,6 +34,7 @@ def current_for_api() -> dict:
                 "api_key_set": bool(key),
                 "api_key_hint": ("…" + key[-4:]) if key else "",
             },
+            "ingest": {"workers": config.INGEST_WORKERS},
         },
     }
 
@@ -98,6 +100,18 @@ def _validate(updates: dict) -> dict:
         if "api_key" in sub:  # explicit empty string clears the key
             llm["api_key"] = str(sub["api_key"])
         out["llm"] = llm
+    if "ingest" in updates:
+        sub = updates["ingest"]
+        if not isinstance(sub, dict) or set(sub) - EDITABLE_INGEST:
+            raise ValueError(f"ingest accepts only: {sorted(EDITABLE_INGEST)}")
+        if "workers" in sub:
+            try:
+                v = int(sub["workers"])
+            except (TypeError, ValueError):
+                raise ValueError("ingest.workers must be a number")
+            if not 1 <= v <= 8:
+                raise ValueError("ingest.workers must be between 1 and 8")
+            out["ingest"] = {"workers": v}
     return out
 
 
@@ -116,12 +130,12 @@ def save_updates(updates: dict) -> dict:
         data = {}
 
     for key, val in values.items():
-        if key == "llm":
-            sub = data.get("llm")
+        if key in ("llm", "ingest"):
+            sub = data.get(key)
             if not isinstance(sub, dict):
                 sub = {}
             sub.update(val)
-            data["llm"] = sub
+            data[key] = sub
         else:
             data[key] = val
     with config.CONFIG_PATH.open("w", encoding="utf-8") as fh:
@@ -132,6 +146,7 @@ def save_updates(updates: dict) -> dict:
                "HOST", "PORT", "ALLOW_REMOTE"]
     old = {name: getattr(config, name) for name in watched}
     old_llm = (config.LLM_BASE_URL, config.LLM_API_KEY, config.LLM_MODEL)
+    old_ingest = config.INGEST_WORKERS
 
     config._CFG = config._resolve()
     config.BOOKS_DIR = Path(config._CFG["books_dir"]).expanduser().resolve()
@@ -149,6 +164,7 @@ def save_updates(updates: dict) -> dict:
     config.LLM_BASE_URL = config._CFG["llm"]["base_url"]
     config.LLM_API_KEY = config._CFG["llm"]["api_key"]
     config.LLM_MODEL = config._CFG["llm"]["model"]
+    config.INGEST_WORKERS = max(1, int(config._CFG["ingest"]["workers"]))
 
     restart = [n for n in watched if getattr(config, n) != old[n]]
     applied = []
@@ -157,6 +173,8 @@ def save_updates(updates: dict) -> dict:
 
         llm.reset_client()
         applied.append("llm")
+    if config.INGEST_WORKERS != old_ingest:
+        applied.append("ingest")  # applies from the next sync on
     return {"applied": applied, "restart_required": restart}
 
 

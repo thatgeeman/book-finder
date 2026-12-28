@@ -1,0 +1,28 @@
+name: Feature request
+description: Suggest an improvement or new capability
+title: "[feat]: "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      placeholder: Describe the use case or pain point.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      placeholder: What should the app do? UI, API, and config ideas are welcome.
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Extra context
+      placeholder: Library size, OS, formats you care about, mockups, related tools.
+    validations:
+      required: false

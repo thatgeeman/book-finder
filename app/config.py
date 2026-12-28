@@ -18,6 +18,8 @@ DEFAULTS = {
     "host": "127.0.0.1",
     "port": 8181,
     "allow_remote": False,
+    "ingest": {"workers": 2},
+    "repo_url": "https://github.com/thatgeeman/book-finder",
     # Any OpenAI-compatible chat endpoint (OpenAI, OpenRouter, vLLM, LM Studio,
     # Ollama at http://localhost:11434/v1, ...). Empty key means unconfigured.
     "llm": {"base_url": "https://api.openai.com/v1", "api_key": "", "model": "gpt-4o-mini"},
@@ -49,6 +51,7 @@ def _load_file_settings() -> dict:
 def _resolve() -> dict:
     cfg = {**DEFAULTS, **_load_file_settings()}
     cfg["llm"] = {**DEFAULTS["llm"], **(cfg.get("llm") or {})}
+    cfg["ingest"] = {**DEFAULTS["ingest"], **(cfg.get("ingest") or {})}
     for key, env in (
         ("books_dir", "BOOKS_DIR"),
         ("embedding_model", "EMBEDDING_MODEL"),
@@ -70,6 +73,10 @@ def _resolve() -> dict:
         cfg["port"] = int(os.environ["PORT"])
     if os.environ.get("ALLOW_REMOTE"):
         cfg["allow_remote"] = os.environ["ALLOW_REMOTE"].lower() in ("1", "true", "yes")
+    if os.environ.get("INGEST_WORKERS"):
+        cfg["ingest"]["workers"] = int(os.environ["INGEST_WORKERS"])
+    if os.environ.get("REPO_URL"):
+        cfg["repo_url"] = os.environ["REPO_URL"]
     return cfg
 
 
@@ -95,6 +102,12 @@ LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 LLM_BASE_URL = _CFG["llm"]["base_url"]
 LLM_API_KEY = _CFG["llm"]["api_key"] or os.environ.get("OPENAI_API_KEY", "")
 LLM_MODEL = _CFG["llm"]["model"]
+
+# Parallel extraction workers during ingestion (processes, not threads, to
+# bypass the GIL on text cleaning). Database writes stay on the owner thread.
+INGEST_WORKERS = max(1, int(_CFG["ingest"]["workers"]))
+
+REPO_URL = _CFG["repo_url"].rstrip("/")
 
 BOOK_EXTENSIONS = {".pdf", ".epub"}
 

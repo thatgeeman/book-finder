@@ -46,10 +46,20 @@ compares that against the `books` table:
 | in the database, not on disk | removed: delete the book (chunks cascade) |
 
 A rename therefore appears as one addition plus one removal. Ingestion runs in
-a single background thread with a progress state the UI polls; each book is
+a background thread with a progress state the UI polls; each book is
 committed independently, so the app stays searchable during indexing and one
 corrupt file cannot abort the run. Errors are collected (capped at 50) and the
 book is marked with `status='error'`.
+
+Work is a pipeline rather than strictly book-at-a-time: `ingest.workers`
+(default 2) extraction **processes** parse books in parallel while the single
+owner thread embeds and commits finished books as they arrive. Processes are
+used, not threads, because text cleaning is CPU-bound Python and threads would
+not parallelize it; the process pool is bounded to `workers` books in flight,
+so memory stays flat regardless of library size. All database writes happen on
+the owner thread, which keeps SQLite single-writer (WAL) and removes any need
+for file-lock coordination between workers. `workers: 1` keeps a serial fast
+path and is also used automatically for runs of one book.
 
 The database stores an `embedding_model` stamp. If the configured model
 differs from the stamp, the next sync is automatically promoted to a full

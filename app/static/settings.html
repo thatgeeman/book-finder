@@ -67,6 +67,11 @@
   </div>
   <div class="checkline"><input id="allow_remote" type="checkbox"><span>allow non-loopback binding (no user auth — your risk)</span></div>
 
+  <h2>Ingestion</h2>
+  <label>workers (1-8)</label>
+  <input id="ingest_workers" type="number" min="1" max="8" style="width:90px">
+  <div class="hint">Parallel extraction processes for the next sync. 1 = serial.</div>
+
   <h2>Reading plans (optional)</h2>
   <label>llm.base_url</label>
   <input id="llm_base_url" type="text" spellcheck="false">
@@ -102,6 +107,7 @@ async function load(){
   $("host").value = v.host;
   $("port").value = v.port;
   $("allow_remote").checked = v.allow_remote;
+  $("ingest_workers").value = v.ingest.workers;
   $("llm_base_url").value = v.llm.base_url;
   $("llm_model").value = v.llm.model;
   $("keyhint").textContent = v.llm.api_key_set
@@ -119,6 +125,7 @@ $("save").onclick = async () => {
     host: $("host").value.trim(),
     port: Number($("port").value),
     allow_remote: $("allow_remote").checked,
+    ingest: { workers: Number($("ingest_workers").value) },
     llm: {
       base_url: $("llm_base_url").value.trim(),
       model: $("llm_model").value.trim(),

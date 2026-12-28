@@ -24,6 +24,8 @@ Local webapp: semantic chapter-level search over a Google-Drive-synced book libr
 - `app/store.py` — SQLite (`books`, `chunks`, `meta`) + `vectors.npz` derived cache.
 - `app/ingest.py` — disk scan (skips hidden dirs; `.rag` is never ingested), diffing,
   background ingest thread, embedding via fastembed (`BAAI/bge-small-en-v1.5`, pinned).
+  Parallel pipeline: `ingest.workers` extraction *processes* (GIL-proof) feed the
+  owner thread, which alone embeds and commits (SQLite stays single-writer).
 - `app/search.py` — numpy cosine search, chapter aggregation, title keyword boost,
   per-book grouping (flat `results` plus `groups`; both the UI and the LLM plan
   use the grouped view).
@@ -40,6 +42,9 @@ Local webapp: semantic chapter-level search over a Google-Drive-synced book libr
 - `docs/TODO.md` — maintained work-item list (any `docs/*.md` is served at
   `/docs/<name>`). Update it whenever scope or priorities change; move finished
   items to Done.
+- `.github/ISSUE_TEMPLATE/` — GitHub issue forms (bug/feature). The app header
+  links to the chooser (`repo_url` config) and offers *copy diagnostics* via
+  `GET /api/diagnostics` (never include secrets in diagnostics).
 
 ## Conventions
 

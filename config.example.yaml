@@ -22,6 +22,13 @@ host: "127.0.0.1"
 port: 8181
 allow_remote: false
 
+# Parallel book extraction during ingestion. Workers run in separate
+# processes (extracting is CPU-bound Python) while a single owner thread
+# embeds and writes to the database, so SQLite stays single-writer.
+# 1 disables parallelism. Sensible range: 1-8.
+ingest:
+  workers: 2
+
 # Optional reading plans: any OpenAI-compatible chat endpoint (OpenAI,
 # OpenRouter, vLLM, LM Studio, and Ollama via http://localhost:11434/v1).
 # Leave api_key empty to disable; the app works fully without it. The system

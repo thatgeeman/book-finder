@@ -1,0 +1,48 @@
+name: Bug report
+description: Something is broken or behaves unexpectedly
+title: "[bug]: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. The fastest way to get help is to include
+        **diagnostics**: in the app, click *copy diagnostics* in the header
+        (top-right) and paste the result below.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      placeholder: Clear description of the bug and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. …
+        2. …
+        3. …
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: From the app header: *copy diagnostics*. Includes versions, config, index stats and recent ingestion errors.
+      render: shell
+    validations:
+      required: false
+
+  - type: textarea
+    id: config
+    attributes:
+      label: config.yaml (optional)
+      description: Only if relevant. Never paste API keys.
+      render: yaml
+    validations:
+      required: false

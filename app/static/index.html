@@ -89,7 +89,7 @@
   <div class="bar">
     <div>
       <h1>book<span class="b">·</span>finder</h1>
-      <div class="sub"><span id="dir"></span> · <a href="/docs" style="color:var(--accent)">implementation docs</a> · <a href="/settings" style="color:var(--accent)">settings</a></div>
+      <div class="sub"><span id="dir"></span> · <a href="/docs" style="color:var(--accent)">implementation docs</a> · <a href="/settings" style="color:var(--accent)">settings</a> · <a href="#" id="issues" target="_blank" rel="noopener" style="color:var(--accent)">report issue</a> · <a href="#" id="diag" style="color:var(--accent)">copy diagnostics</a></div>
     </div>
     <div>
       <button id="rebuild" title="Re-index every book from scratch">↻ full rebuild</button>
@@ -130,6 +130,7 @@ async function refreshStatus(){
   try{
     const s = await (await fetch("/api/status")).json();
     window.BOOKS_DIR = s.books_dir;
+    $("issues").href = (s.repo_url || "") + "/issues/new/choose";
     $("dir").textContent = s.books_dir;
     $("stats").innerHTML =
       `<span><b>${s.db.books}</b> books indexed</span>` +
@@ -152,9 +153,10 @@ function updateProgress(st){
   if (st.state === "running"){
     $("progress").style.display = "block";
     $("progtext").innerHTML = `Indexing ${st.full?"(full rebuild) ":""}<b>${st.done}</b>/${st.total}` +
+      (st.workers > 1 ? ` · ${st.workers} workers` : "") +
       (st.failed ? ` · <span style="color:var(--err)">${st.failed} failed</span>` : "");
     $("fill").style.width = st.total ? (100*st.done/st.total)+"%" : "5%";
-    $("cur").textContent = st.current;
+    $("cur").textContent = Array.isArray(st.current) ? st.current.join("  +  ") : (st.current || "");
     $("resync").disabled = true;
   } else {
     $("resync").disabled = false;
@@ -164,6 +166,7 @@ function updateProgress(st){
         (st.removed ? `, ${st.removed} removed` : "");
       $("fill").style.width = "100%";
       $("cur").textContent = "";
+      $("cur").textContent = st.removed ? `${st.removed} removed` : "";
       setTimeout(()=> $("progress").style.display = "none", 6000);
     } else if (st.state === "error"){
       $("progtext").innerHTML = `<span style="color:var(--err)">Error: ${esc(st.message)}</span>`;
@@ -257,6 +260,31 @@ async function doSearch(){
   }catch(e){ $("meta").textContent = "search failed: " + e; }
   finally{ $("go").disabled = false; }
 }
+
+$("diag").onclick = async e => {
+  e.preventDefault();
+  try {
+    const d = await (await fetch("/api/diagnostics")).json();
+    const lines = [
+      "**book-finder diagnostics**", "",
+      `- commit: ${d.commit || "n/a"} | python ${d.python} | ${d.platform}`,
+      `- books_dir: \`${d.config.books_dir}\``,
+      `- rag_dir: \`${d.config.rag_dir}\``,
+      `- embedding model: ${d.config.embedding_model} | ingest workers: ${d.config.ingest_workers}`,
+      `- llm: ${d.config.llm.base_url} ${d.config.llm.model} (available: ${d.config.llm.available}, key set: ${d.config.llm.api_key_set})`,
+      `- db: ${JSON.stringify(d.db)}`,
+      `- ingestion: state=${d.ingestion.state} done=${d.ingestion.done}/${d.ingestion.total} failed=${d.ingestion.failed}`,
+    ];
+    if (d.ingestion.errors.length)
+      lines.push("- recent errors:", "```json", JSON.stringify(d.ingestion.errors, null, 2), "```");
+    lines.push("<details><summary>package versions</summary>", "",
+      Object.entries(d.packages).map(([k, v]) => `- ${k}: ${v}`).join("\n"), "", "</details>");
+    // redact home-directory prefixes — the paste targets a public issue form
+    const text = lines.join("\n").replace(/\/(Users|home)\/[^/\s`]+/g, "~");
+    await navigator.clipboard.writeText(text);
+    toast("Diagnostics copied — paste into the issue form");
+  } catch (err) { toast("Could not collect diagnostics"); }
+};
 
 $("go").onclick = doSearch;
 $("q").addEventListener("keydown", e => { if (e.key === "Enter") doSearch(); });

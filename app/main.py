@@ -199,6 +199,7 @@ def status():
         "ingestion": JOB.status,
         "llm": {"available": llm["available"], "error": llm["error"],
                 "base_url": _config.LLM_BASE_URL, "model": _config.LLM_MODEL},
+        "repo_url": _config.REPO_URL,
     }
 
 
@@ -232,6 +233,51 @@ def reveal(path: str = Query(...)):
         raise HTTPException(404, "file not found on disk")
     subprocess.Popen(["open", "-R", str(full)])
     return {"revealed": str(full)}
+
+
+@app.get("/api/diagnostics")
+def diagnostics():
+    """Version/config/stats bundle for issue reports. No secrets: the llm
+    key is reported only as a set flag."""
+    import importlib.metadata as im
+    import platform
+
+    packages = {}
+    for pkg in ("fastapi", "uvicorn", "pymupdf", "ebooklib", "beautifulsoup4",
+                "fastembed", "numpy", "openai", "ruamel.yaml", "markdown"):
+        try:
+            packages[pkg] = im.version(pkg)
+        except im.PackageNotFoundError:
+            pass
+    commit = None
+    try:
+        out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=PROJECT_ROOT,
+                             capture_output=True, text=True, timeout=2)
+        if out.returncode == 0:
+            commit = out.stdout.strip()
+    except Exception:
+        pass
+    llm = llm_available()
+    ingestion = dict(JOB.status)
+    ingestion["errors"] = ingestion["errors"][-3:]  # tail only
+    return {
+        "commit": commit,
+        "python": platform.python_version(),
+        "platform": platform.platform(),
+        "packages": packages,
+        "config": {
+            "books_dir": str(BOOKS_DIR),
+            "rag_dir": str(RAG_DIR),
+            "embedding_model": EMBEDDING_MODEL,
+            "host": HOST,
+            "allow_remote": ALLOW_REMOTE,
+            "ingest_workers": _config.INGEST_WORKERS,
+            "llm": {"base_url": _config.LLM_BASE_URL, "model": _config.LLM_MODEL,
+                    "available": llm["available"], "api_key_set": bool(_config.LLM_API_KEY)},
+        },
+        "db": store.stats(),
+        "ingestion": ingestion,
+    }
 
 
 @app.get("/api/books/problematic")
