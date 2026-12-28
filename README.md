@@ -18,14 +18,15 @@ the topic requires background.
 - Incremental indexing: rescans only added/changed/removed books
 - Portable index: stored as SQLite + NumPy inside the library itself, so a
   synced folder (Drive/Dropbox/iCloud) gives you a ready index on every machine
-- Zero-config web UI: search, filter, open files directly from results
+- Zero-config web UI: search, copy paths or open the file location directly
+  from results
 - Optional reading plans through a local [Ollama](https://ollama.com) server
 
 ## Requirements
 
 - macOS or Linux
-- Python 3.10–3.13 (on Intel Macs prefer ≤ 3.12 — onnxruntime ships no
-  Intel-Mac wheels for 3.13; `run.sh` selects a suitable interpreter)
+- Python 3.10–3.13 (on Intel Macs prefer 3.12 or older — onnxruntime ships
+  no Intel-Mac wheels for 3.13; `run.sh` selects a suitable interpreter)
 
 ## Quick start
 
@@ -71,7 +72,8 @@ Every key can also be overridden with an environment variable (`BOOKS_DIR`,
    per chapter with title-based boosting and per-book diversification, and
    the top chapters are returned with excerpts.
 4. **Reading plan (optional)** — the top chapters are passed to a local Ollama
-   model with instructions to order them (start → deeper → prerequisites).
+   model with instructions to order them: what to start with, what to read
+   deeper, and which chapters are prerequisites.
 
 The index is just two files (`books.db`, `vectors.npz`). Hidden directories
 are never scanned, so the index file itself is never ingested. Avoid running
@@ -86,7 +88,6 @@ cloud drive; searching concurrently is safe.
 | `/api/status` | GET | Index stats, pending changes, ingestion state |
 | `/api/ingest?full=1` | POST | Start incremental (`full=0`) or full re-index |
 | `/api/ingest/status` | GET | Live ingestion progress |
-| `/api/books/{id}/open` | POST | Open a book with the OS default viewer |
 | `/api/reveal?path=…` | POST | Reveal a book in the file manager |
 | `/api/books/problematic` | GET | Books skipped/failed during ingestion |
 

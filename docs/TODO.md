@@ -45,6 +45,6 @@ to **Done** as they land; keep this file current with the code.
 - [x] Chapter-level PDF/EPUB extraction with citations (TOC + heading aware)
 - [x] Config file support (`config.yaml`, env overrides, example template)
 - [x] In-app rendering of `docs/IMPLEMENTATION.md` at `/docs`
-- [x] Copy path / open / reveal-in-Finder from result cards
+- [x] Copy path / open file location from result cards
 - [x] Smoke test suite over a fixture corpus (`tests/smoke_test.py`) — verified
       green: relevance + citations, hidden-dir/RAG exclusion, diff/rename semantics

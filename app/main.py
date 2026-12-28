@@ -165,19 +165,6 @@ def api_search(q: str = Query(..., min_length=1), k: int = Query(12, ge=1, le=50
     return out
 
 
-@app.post("/api/books/{book_id}/open", dependencies=[Depends(require_token)])
-def open_book(book_id: int):
-    with store.connect() as conn:
-        row = conn.execute("SELECT rel_path FROM books WHERE id=?", (book_id,)).fetchone()
-    if not row:
-        raise HTTPException(404, "book not found")
-    path = (BOOKS_DIR / row["rel_path"]).resolve()
-    if BOOKS_DIR not in path.parents or not path.exists():
-        raise HTTPException(404, "file not found on disk")
-    subprocess.Popen(["open", str(path)])
-    return {"opened": str(path)}
-
-
 @app.post("/api/reveal", dependencies=[Depends(require_token)])
 def reveal(path: str = Query(...)):
     full = (BOOKS_DIR / path).resolve()

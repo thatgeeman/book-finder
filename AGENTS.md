@@ -16,10 +16,10 @@ Local webapp: semantic chapter-level search over a Google-Drive-synced book libr
   template: `config.example.yaml`) < environment variables. `RAG_DIR` defaults to
   `$BOOKS_DIR/.rag` (inside the library on purpose — it syncs to other devices).
   Never hardcode user-specific paths anywhere; keep the repo publishable.
-- `app/extractor.py` — PDF (PyMuPDF TOC → page-window fallback) and EPUB (heading
-  splits) → chapter-level chunks with page ranges.
+- `app/extractor.py` — PDF (PyMuPDF TOC, page-window fallback) and EPUB (heading
+  splits) into chapter-level chunks with page ranges.
 - `app/store.py` — SQLite (`books`, `chunks`, `meta`) + `vectors.npz` derived cache.
-- `app/ingest.py` — disk scan (skips hidden dirs → `.rag` is never ingested), diffing,
+- `app/ingest.py` — disk scan (skips hidden dirs; `.rag` is never ingested), diffing,
   background ingest thread, embedding via fastembed (`BAAI/bge-small-en-v1.5`, pinned).
 - `app/search.py` — numpy cosine search, chapter aggregation, title keyword boost.
 - `app/llm.py` — optional Ollama reading plan; must stay optional and non-blocking.
@@ -36,7 +36,7 @@ Local webapp: semantic chapter-level search over a Google-Drive-synced book libr
   `ingest.scan_files()`; keep it intact if refactoring.
 - The embedding model is stamped in DB `meta`; a mismatch triggers full re-embed. Keep
   normalization unit-length at both ingest and query time.
-- Chunks are embedded with a `"book › chapter\n\n<text>"` contextual header (raw text is
+- Chunks are embedded with a `"book > chapter\n\n<text>"` contextual header (raw text is
   stored for display). Whole chapters are ingested deliberately — do not switch to
   first-pages-only sampling; chapter openers already get their matching signal from
   the header.

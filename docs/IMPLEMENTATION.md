@@ -5,17 +5,15 @@ here on GitHub and inside the running app at [`/docs`](/docs).
 
 ## Overview
 
-```
-library (pdf/epub, nested folders)
-        │
-        ▼  ingest : scan → diff → extract → chunk → embed
-┌───────────────────────────────────────────────┐
-│ <books_dir>/.rag/books.db    (SQLite, truth)  │
-│ <books_dir>/.rag/vectors.npz (derived cache)  │
-└───────────────────────────────────────────────┘
-        │                                     ▲
-        ▼  embed query → cosine → aggregate   │ rebuild after ingest
-   ranked chapters ──► optional Ollama reading plan
+```mermaid
+flowchart LR
+    A["Book library<br>(PDF / EPUB, nested folders)"] -->|"scan, diff,<br>extract, chunk, embed"| DB
+    subgraph DB["rag_dir (inside the library, syncs with it)"]
+        S[("books.db<br>SQLite, source of truth")]
+        C[("vectors.npz<br>derived cache")]
+    end
+    DB -->|"embed query,<br>cosine, aggregate"| R["Ranked chapters<br>with citations"]
+    R --> P["Optional Ollama<br>reading plan"]
 ```
 
 Key properties:
@@ -24,85 +22,85 @@ Key properties:
   ([fastembed](https://qdrant.github.io/fastembed/), `BAAI/bge-small-en-v1.5`,
   384 dimensions). The only network traffic ever needed is the one-time model
   download, plus optional calls to a localhost Ollama server.
-- **The index lives with the books.** `rag_dir` defaults to
-  `<books_dir>/.rag`. On a cloud-synced library folder (Drive/Dropbox/iCloud),
-  the index syncs alongside the books, so a second machine can search
-  immediately with no re-indexing. `books.db` is the source of truth;
-  `vectors.npz` is a derived, rebuilt-on-demand cache for fast startup.
+- **The index lives with the books.** `rag_dir` defaults to a `.rag` folder
+  inside the library. On a cloud-synced folder (Drive, Dropbox, iCloud), the
+  index syncs alongside the books, so a second machine can search immediately
+  with no re-indexing. `books.db` is the source of truth; `vectors.npz` is a
+  derived cache for fast startup and is rebuilt when stale.
 - **Hidden directories are never ingested.** The scanner skips any path
-  component starting with `.`, plus an explicit `RAG_DIR` guard — so the index
-  inside the library can never be ingested as a "book".
+  component starting with a dot, plus an explicit `rag_dir` guard, so the
+  index inside the library can never be ingested as a "book".
 
 ## Ingestion pipeline
 
 ### Scanning and diffing
 
-`ingest.scan_files()` walks `books_dir` recursively for `*.pdf` / `*.epub`,
-recording `(mtime, size)` per relative path. `compute_diff()` compares against
-the `books` table:
+`ingest.scan_files()` walks `books_dir` recursively for `*.pdf` and `*.epub`,
+recording modification time and size per relative path. `compute_diff()`
+compares that against the `books` table:
 
 | Situation | Action |
 |---|---|
-| on disk, not in DB | new → ingest |
-| mtime or size differs | changed → delete chunks, re-ingest |
-| in DB, not on disk | removed → delete book (chunks cascade) |
+| on disk, not in the database | new: ingest |
+| modification time or size differs | changed: delete old chunks, re-ingest |
+| in the database, not on disk | removed: delete the book (chunks cascade) |
 
-A rename therefore appears as one addition + one removal. Ingestion runs in a
-single background thread (`IngestionJob`) with a progress dict polled by the
-UI; each book is committed independently, so the app stays searchable during
-indexing and one corrupt file cannot abort the run (errors are collected,
-capped at 50, and the book is marked `status='error'`).
+A rename therefore appears as one addition plus one removal. Ingestion runs in
+a single background thread with a progress state the UI polls; each book is
+committed independently, so the app stays searchable during indexing and one
+corrupt file cannot abort the run. Errors are collected (capped at 50) and the
+book is marked with `status='error'`.
 
-The DB stores a `meta.embedding_model` stamp. If the configured model differs
-from the stamp — vector spaces are not comparable across models — the next
-sync is automatically promoted to a full rebuild.
+The database stores an `embedding_model` stamp. If the configured model
+differs from the stamp, the next sync is automatically promoted to a full
+rebuild, because vector spaces are not comparable across models.
 
 ### PDF extraction
 
-1. Metadata title/author come from the PDF's document info, falling back to
-   the filename stem.
-2. Chapter boundaries come from the outline (`doc.get_toc(simple=True)`):
-   entries at hierarchy level ≤ 2 are used (all levels if that yields < 3
-   entries); out-of-order pages and bookmarks sharing a start page with their
-   predecessor (e.g. "Chapter 5" then "5.1") are collapsed to avoid
-   duplicated pages.
+1. Title and author come from the PDF's document metadata, falling back to
+   the filename.
+2. Chapter boundaries come from the outline (bookmarks). Entries in the top
+   two outline levels are used; if that yields fewer than 3 entries, all
+   levels are used. Out-of-order pages are skipped, and bookmarks that share
+   a start page with their predecessor (for example "Chapter 5" followed by
+   "5.1" on the same page) are collapsed, so pages are never duplicated.
 3. Books **without** an outline fall back to fixed windows of 6 pages,
-   labeled `Pages A-B` — they still index fine, just without chapter titles.
+   labeled `Pages A-B`. They index fine, just without chapter titles.
 4. Every page's raw text is cleaned: hard-wrapped lines are re-joined into
-   paragraphs (blank-line separated), and end-of-line hyphenation
-   (`algo-` / `rithm`) is repaired.
-5. Scanned books (no text layer) produce no chunks and are recorded as
+   paragraphs (split on blank lines), and end-of-line hyphenation
+   ("algo-" / "rithm") is repaired.
+5. Scanned books with no text layer produce no chunks and are recorded as
    `status='skipped'`; they appear in `/api/books/problematic`.
 
 ### EPUB extraction
 
-EPUBs have no pages, so chunks carry no page numbers. Title/creator come from
-Dublin Core metadata; the NCX/NAV table of contents is flattened into a
-`basename → title` map. Each spine document is split at `h1`/`h2` headings
-(untitled documents fall back to their TOC label, first text line, or
-`Section N`), and sections under 100 characters are dropped as front-matter
-noise.
+EPUBs have no pages, so chunks carry no page numbers. Title and creator come
+from Dublin Core metadata; the table of contents is flattened into a
+"file name to title" map. Each spine document is split at `h1` and `h2`
+headings (untitled documents fall back to their TOC label, first text line,
+or `Section N`), and sections under 100 characters are dropped as
+front-matter noise. Parsing uses lxml, which is 10 to 50 times faster than
+the pure-Python HTML parser on large documents.
 
 ### Chunking
 
-Chapters are packed greedily paragraph-by-paragraph into chunks of at most
-`MAX_CHUNK_CHARS` (1200); oversized paragraphs are hard-split at sentence
-boundaries. Chunks under `MIN_CHAPTER_CHARS` (100) are discarded. Each stored
-chunk keeps: `chapter` title, `chapter_idx`, `page_start`/`page_end` (PDFs),
-raw text, and its embedding — everything a search result needs to cite a
-location.
+Chapters are packed greedily, paragraph by paragraph, into chunks of at most
+1200 characters. Oversized paragraphs are hard-split at sentence boundaries.
+Chunks under 100 characters are discarded. Each stored chunk keeps the
+chapter title and index, page range (PDFs only), raw text, and its embedding,
+which is everything a search result needs to cite a location.
 
 Before embedding, every chunk is prefixed with a contextual header:
 
 ```
-<book title (≤80 chars)> › <chapter title>
+<book title, first 80 characters> > <chapter title>
 
 <chunk text>
 ```
 
-so topical queries match chapter openers strongly even though the stored text
-(shown as the excerpt) stays raw. All vectors are L2-normalized, making
-cosine similarity a plain dot product.
+This makes topical queries match chapter openers strongly, while the stored
+text (shown as the excerpt) stays raw. All vectors are L2-normalized, so
+cosine similarity is a plain dot product.
 
 ## Storage
 
@@ -117,45 +115,46 @@ chunks(id, book_id REFERENCES books(id) ON DELETE CASCADE,
        text, embedding BLOB)                              -- float32 bytes
 ```
 
-`status` is one of `indexed` | `skipped` (no text) | `error` (see `note`).
+`status` is one of `indexed`, `skipped` (no text), or `error` (see `note`).
 Uniqueness is keyed on the library-relative path.
 
 `vectors.npz` caches the full normalized matrix plus parallel metadata for
-fast startup (npz load + one count query vs. parsing every SQLite blob). It is
-rebuilt after every ingestion run and lazily rebuilt whenever its row count
-disagrees with the database — e.g. after receiving a partial sync from another
-device.
+fast startup (one npz load and one count query, instead of parsing every
+SQLite blob on startup). It is rebuilt after every ingestion run, and lazily
+rebuilt whenever its row count disagrees with the database, for example
+after receiving a partial sync from another device.
 
-> **Cloud-sync caveat:** SQLite + WAL is safe for concurrent reads, but two
-> machines must not *ingest* into a synced `.rag` at the same time — cloud
-> drives do not merge files. Designate one machine as the indexer.
+> **Cloud-sync caveat:** SQLite plus WAL is safe for concurrent reads, but
+> two machines must not *ingest* into a synced `.rag` folder at the same
+> time, because cloud drives do not merge files. Designate one machine as
+> the indexer.
 
 ## Retrieval
 
 1. The query is embedded via fastembed's `query_embed`, which prepends the
-   BGE retrieval instruction prefix (`Represent this sentence…`), and
-   normalized.
-2. `matrix @ query` scores every chunk in one BLAS call — brute force is
-   ~ms at library scale (see *Performance*).
-3. The top 48 chunks are aggregated per `(book, chapter)`: the best chunk
+   BGE retrieval instruction prefix, and normalized.
+2. `matrix @ query` scores every chunk in one BLAS call. Brute force is
+   milliseconds at library scale; see *Performance*.
+3. The top 48 chunks are aggregated per (book, chapter): the best chunk
    defines the chapter's score and excerpt, and extra pooled chunks increment
    a `mentions` counter shown in the UI as supporting evidence.
 4. **Keyword boost:** results whose book or chapter title contains query
-   tokens get `+0.10 × (matched/query tokens)` — exact-title hits like
-   "Embeddings" rank above incidental matches.
-5. **Diversity:** at most 4 chapters per book so one long book cannot fill
-   every slot — preparatory material usually lives in *another* book.
+   tokens get a bonus of `0.10 * (matched tokens / query tokens)`, so
+   exact-title hits rank above incidental matches.
+5. **Diversity:** at most 4 chapters per book, so one long book cannot fill
+   every slot. Preparatory material usually lives in a different book.
 
 The API returns book title, authors, format, chapter, page range, score,
-excerpt and the library-relative path of every result.
+excerpt, and the library-relative path of every result.
 
 ### Reading plans (optional)
 
 When enabled and an Ollama server answers on `ollama.url` (availability is
-probed with a 2 s timeout, cached 30 s), the top 12 results are formatted as
-numbered references and passed to the local model with instructions to order
-them — *start here → go deeper → prerequisites* — citing exact books, chapters
-and pages. Any failure degrades silently to plain retrieval; the app is fully
+probed with a 2 second timeout, cached for 30 seconds), the top 12 results
+are formatted as numbered references and passed to the local model with
+instructions to order them: what to start with, what to read to go deeper,
+and which chapters are prerequisites, citing exact books, chapters and
+pages. Any failure degrades silently to plain retrieval; the app is fully
 functional without Ollama.
 
 ## HTTP API
@@ -168,80 +167,83 @@ functional without Ollama.
 | `/api/status` | GET | Index stats, pending diff, ingestion state, LLM availability |
 | `/api/ingest?full=1` | POST | Start incremental (default) or full re-index; 409 if running |
 | `/api/ingest/status` | GET | Live progress (`state`, `done/total`, `current`, `errors`) |
-| `/api/books/{id}/open` | POST | Open with the OS default viewer |
 | `/api/reveal?path=…` | POST | Reveal in the file manager |
-| `/api/books/problematic` | GET | Books skipped/failed during ingestion |
+| `/api/books/problematic` | GET | Books skipped or failed during ingestion |
 
-`open`/`reveal` resolve the path and require it to stay inside `books_dir`,
-preventing path traversal (including symlinks pointing out of the library).
+`reveal` resolves the path and requires it to stay inside `books_dir`,
+preventing path traversal, including symlinks pointing out of
+the library. POST endpoints additionally require the session token described
+below.
 
-### Security model
+## Security model
 
 The app is local-first and has no user accounts; it relies on three layers:
 
 1. **Loopback-only by default.** The server refuses to bind a non-loopback
    host unless `allow_remote: true` is set explicitly in `config.yaml`.
-2. **Host-header allowlist.** Requests whose `Host` is not
-   `127.0.0.1` / `localhost` / `::1` get 403 — this blocks DNS-rebinding
-   attacks, where a hostile domain resolves to `127.0.0.1` and would bypass
-   CORS read restrictions.
+2. **Host-header allowlist.** Requests whose `Host` is not `127.0.0.1`,
+   `localhost`, or `::1` get a 403. This blocks DNS-rebinding attacks, where
+   a hostile domain points at `127.0.0.1` and would bypass CORS read
+   restrictions.
 3. **Per-session token on mutations.** A random token is generated at server
    start, injected only into the served index page, and required as the
-   `X-Book-Finder-Token` header on `POST /api/ingest`, `/api/books/{id}/open`
-   and `/api/reveal`. Cross-origin pages can fire POSTs but cannot read the
-   token (CORS), so drive-by file-opening/re-indexing is prevented.
+   `X-Book-Finder-Token` header on `POST /api/ingest` and `/api/reveal`.
+   Cross-origin pages can fire POSTs but cannot read the
+   token, so drive-by re-indexing or file-revealing is prevented.
 
-Additionally: all SQL is parameterized; subprocess calls use argv arrays (no
-shell); the UI renders all book-controlled strings (titles, snippets, paths)
-through HTML-escaping and uses no inline event handlers; NumPy caches are
-loaded with `allow_pickle=False`. Malicious-document risk in the PDF/EPUB
-C parsers remains — keep dependencies updated.
+Additionally: all SQL is parameterized; subprocess calls use argv arrays
+(no shell); the UI renders all book-controlled strings through HTML escaping
+and uses no inline event handlers; NumPy caches are loaded with
+`allow_pickle=False`. The remaining risk is malicious-document parsing in
+the PDF and EPUB native libraries, so keep dependencies updated.
 
 ## Configuration
 
-Resolution order (later wins): built-in defaults → `config.yaml`
-(gitignored, created from `config.example.yaml` on first run) → environment
-variables (`BOOKS_DIR`, `RAG_DIR`, `EMBEDDING_MODEL`, `HOST`, `PORT`,
-`OLLAMA_URL`, `OLLAMA_MODEL`). `BOOK_FINDER_CONFIG` points at a different
-config file. See [config.example.yaml](../config.example.yaml) for the full
-schema with comments.
+Resolution order, later wins: built-in defaults, then `config.yaml`
+(gitignored, created from `config.example.yaml` on first run), then
+environment variables (`BOOKS_DIR`, `RAG_DIR`, `EMBEDDING_MODEL`, `HOST`,
+`PORT`, `ALLOW_REMOTE`, `OLLAMA_URL`, `OLLAMA_MODEL`).
+`BOOK_FINDER_CONFIG` points at a different config file. See
+[config.example.yaml](../config.example.yaml) for the full schema with
+comments.
 
 ## Performance
 
-Measured constants (`app/`): chunk cap 1200 chars, embedding dim 384.
+Rough numbers for orientation:
 
 | Quantity | Scaling |
 |---|---|
-| Index size | ≈ 2 KB per chunk (text + 1.5 KB vector) |
-| Memory while searching | full matrix resident: ~150 KB per 1 000 chunks |
-| Query latency | one 384-d matrix×vector product, plus ~150–400 ms query embedding on CPU |
-| Ingestion throughput | extraction ≈ 5–15 pages/s; embedding ≈ 15–60 chunks/s depending on CPU |
+| Index size | about 2 KB per chunk (text plus 1.5 KB vector) |
+| Memory while searching | full matrix resident, about 150 MB per 100,000 chunks |
+| Query latency | one matrix-vector product, plus 150 to 400 ms for the query embedding on CPU |
+| Ingestion | extraction about 5 to 15 pages per second; embedding 15 to 60 chunks per second on modern CPUs, fewer on older ones |
 
-Brute force is intentional: at < 10⁶ vectors it beats approximate indexes on
-simplicity, exactness and startup time, and keeps the index trivially
+Brute force is intentional: a personal library is far smaller than the point
+where approximate indexes pay off, and exact search keeps the index trivially
 portable between machines.
 
 ## Project layout
 
 ```
 app/
-  config.py     settings pipeline (defaults < config.yaml < env)
-  extractor.py  pdf/epub → chapter-level chunks
-  store.py      sqlite store + npz vector cache
+  config.py     settings pipeline (defaults, config.yaml, env)
+  extractor.py  pdf/epub to chapter-level chunks
+  store.py      sqlite store plus npz vector cache
   ingest.py     scanning, diffing, background ingestion, embedding
   search.py     scoring, aggregation, boosting, diversity
   llm.py        optional Ollama reading plan
-  main.py       FastAPI routes
+  main.py       FastAPI routes, security middleware
   static/       single-page UI
 tests/smoke_test.py   end-to-end fixture test
 docs/IMPLEMENTATION.md  this file
+docs/TODO.md            work items
 ```
 
 ## Testing
 
 `tests/smoke_test.py` runs the whole pipeline against a small fixture corpus
 (never the real library) and asserts: hidden-directory exclusion, zero-failure
-PDF+EPUB ingestion, expected books surfacing for topical queries, page/citation
+PDF and EPUB ingestion, expected books surfacing for topical queries, citation
 metadata, rename handling in the diff, and a clean no-op resync.
 
 ```bash
@@ -250,9 +252,10 @@ BOOKS_DIR=/path/to/fixtures RAG_DIR=/tmp/.rag-test .venv/bin/python tests/smoke_
 
 ## Extending
 
-- **New formats** (e.g. `.djvu`, `.mobi`): add a parser in `extractor.py`
-  returning `BookContent`, register the extension in `BOOK_EXTENSIONS`.
-- **Better recall**: swap `EMBEDDING_MODEL` (the re-index is automatic);
+- **New formats** (for example `.djvu`, `.mobi`): add a parser in
+  `extractor.py` returning `BookContent`, register the extension in
+  `BOOK_EXTENSIONS`.
+- **Better recall**: swap `EMBEDDING_MODEL`; the re-index is automatic, and
   larger models only change embedding throughput and memory.
-- **Reranking**: `search.py` has a single scoring function — a cross-encoder
-  pass over the 48-chunk pool is a natural drop-in.
+- **Reranking**: `search.py` has a single scoring function, so a
+  cross-encoder pass over the 48-chunk pool is a natural drop-in.

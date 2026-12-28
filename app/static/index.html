@@ -185,20 +185,15 @@ function render(data, q){
       <div class="side"><div class="score">${r.score.toFixed(3)}</div><div class="folder">${esc(dir)}</div></div>
       <div class="book">${esc(r.book_title)}<span class="fmt">${r.format}</span></div>
       ${r.authors ? `<div style="color:var(--dim);font-size:12.5px">${esc(r.authors)}</div>` : ""}
-      <div class="chapter">§ ${esc(r.chapter)} <span class="pages">${pages}${r.mentions>1 ? " · "+r.mentions+" matches" : ""}</span></div>
+      <div class="chapter">${esc(r.chapter)} <span class="pages">${pages}${r.mentions>1 ? " · "+r.mentions+" matches" : ""}</span></div>
       <div class="snippet">${hl(r.snippet)}…</div>
       <div class="filepath"><code>${esc(r.rel_path)}</code></div>
-      <button class="open" data-act="open" data-id="${r.book_id}">open book</button>
+      <button class="open" data-act="reveal" data-path="${esc(r.rel_path)}">open file location</button>
       <button class="open" data-act="copy" data-path="${esc(r.rel_path)}">copy path</button>
-      <button class="open" data-act="reveal" data-path="${esc(r.rel_path)}">reveal in Finder</button>
     </div>`;
   }).join("");
 }
 
-async function openBook(id){
-  const r = await post(`/api/books/${id}/open`);
-  toast(r.ok ? "Opening in your default reader…" : "Could not open file");
-}
 function fullPath(rel){ const base = (window.BOOKS_DIR || "").replace(/\/$/, ""); return base + "/" + rel; }
 async function copyPath(rel){
   try { await navigator.clipboard.writeText(fullPath(rel)); toast("Path copied to clipboard"); }
@@ -214,9 +209,8 @@ async function revealBook(rel){
 $("results").addEventListener("click", e => {
   const btn = e.target.closest("button[data-act]");
   if (!btn) return;
-  const {act, id, path} = btn.dataset;
-  if (act === "open") openBook(id);
-  else if (act === "copy") copyPath(path);
+  const {act, path} = btn.dataset;
+  if (act === "copy") copyPath(path);
   else if (act === "reveal") revealBook(path);
 });
 
