@@ -275,17 +275,26 @@ When enabled, `llm=1` runs an **agentic learning-path planner**
    (`llm.base_url`, `llm.model`) with the editable prompt
    [prompts/learning_path.plan.txt](../prompts/learning_path.plan.txt).
    The model returns JSON: the goal, the topics the reader already knows,
-   and the prerequisite concepts in dependency order (capped at 7), each
-   with a short searchable phrase.
-2. **Retrieve** (embeddings) — the normal chapter-level search runs once
-   per concept (~5 chapters each) and chapters are deduplicated across
-   concepts. No new infrastructure; the same `search()` the UI uses.
-3. **Synthesize** (LLM call) — the goal, the known/needed split and the
-   numbered per-concept excerpts go to
-   [prompts/learning_path.synthesize.txt](../prompts/learning_path.synthesize.txt),
-   which writes a dependency-ordered reading path that skips what the
-   reader already knows, cites references as `[n]`, and says
-   "not well covered in the library" instead of forcing weak matches.
+   and the prerequisite concepts (capped at 7), each with a short
+   searchable phrase and explicit `depends_on` edges. The order is then
+   **re-validated independently**: the edges are topologically sorted
+   (Kahn; dangling edges dropped, cycles broken), so a mis-ordered or
+   cyclic planner reply cannot corrupt the path.
+2. **Retrieve** (embeddings) — the normal hybrid chapter-level search runs
+   once per concept (full result set, no chapter cap) and chapters are
+   deduplicated across concepts. Front/back-matter (index, preface, …) is
+   excluded here: plain search keeps it demoted, a reading path should
+   never recommend it.
+3. **Synthesize** (LLM call) — [prompts/learning_path.synthesize.txt](../prompts/learning_path.synthesize.txt)
+   receives the goal, the known/needed split, the explicit dependency
+   edges, and the numbered per-concept excerpts. Each reference carries its
+   position in the book ("book ch. 34 of 70") — a difficulty proxy, since
+   textbooks front-load foundations — and chapters that build on an earlier
+   prerequisite chapter in the same book are cross-linked ("builds on [n]").
+   The synthesizer writes a dependency-ordered path that skips what the
+   reader already knows, cites references as `[n]`, reads earlier chapters
+   of a book before later ones, and says "not well covered in the library"
+   instead of forcing weak matches.
 
 The UI shows the decomposition above the plan ("path: A → B → C",
 "skipping — already known: …") so the reasoning is transparent rather

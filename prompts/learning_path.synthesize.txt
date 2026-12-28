@@ -6,7 +6,14 @@ along with what they already know), and chapter excerpts retrieved from their
 library for each concept. Chapters are numbered [1..n] continuously.
 
 Write a reading path in Markdown:
-- Order it by concept dependency: foundations first, the goal last.
+- Order it by concept dependency: foundations first, the goal last. The
+  "depends on" edges are explicit and validated — never place a concept
+  before its dependencies.
+- Chapters carry a "(book ch. X of Y)" position. Within one book, read
+  earlier chapters before later ones: position is a difficulty proxy
+  (textbooks front-load foundations), and "builds on [n]" marks chapters
+  that build on an earlier prerequisite chapter. Treat position as a
+  signal, not a rule — thematic handbooks may not progress linearly.
 - For each concept the learner still needs, recommend the best chapter (or a
   short sequence) from the retrieved excerpts, cited as
   [n] Book, "Chapter", pp. A-B.

@@ -29,12 +29,15 @@ to **Done** as they land; keep this file current with the code.
 ## Done
 
 - [x] Agentic learning-path planner (`llm=1`): question → LLM plans
-      prerequisite concepts in dependency order (accounting for what the
-      reader already knows) → embedding retrieval per concept (no chapter
-      cap) → LLM synthesizes a cited, dependency-ordered path that skips
-      known material. Concept decomposition shown in the UI; plans cached
-      with `plan_meta` (concepts + known topics); reasoning-model empty-reply
-      retry; single-pass plan kept as fallback
+      prerequisite concepts (accounting for what the reader already knows)
+      → embedding retrieval per concept (no chapter cap) → LLM synthesizes
+      a cited, dependency-ordered path that skips known material. The
+      `depends_on` graph is re-validated topologically (independent of
+      planner order; dangling edges dropped, cycles broken) and propagated
+      into the synthesizer prompt as explicit edges, per-chapter book
+      positions (difficulty proxy) and "builds on [n]" chapter links.
+      Concept decomposition shown in the UI; plans cached with `plan_meta`;
+      reasoning-model empty-reply retry; single-pass plan kept as fallback
 - [x] Hybrid retrieval: BM25 (SQLite FTS5, trigger-synced) fused with vector
       search via reciprocal rank fusion; LLM query rewriting (when an
       endpoint is configured) contributes extra ranking variants;

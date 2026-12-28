@@ -33,11 +33,35 @@ _BOILERPLATE = (
     "index", "table of contents", "contents", "glossary", "bibliography",
     "references", "symbols", "abbreviations", "copyright", "contributors",
     "acknowledg", "preface", "foreword", "about the author", "about this book",
+    "summary", "exercises", "outline", "roadmap",
 )
 
 
-def _is_boilerplate(chapter: str) -> bool:
+def is_boilerplate(chapter: str) -> bool:
     return (chapter or "").strip().lower().startswith(_BOILERPLATE)
+
+
+def _chapter_positions(meta: list[dict]) -> dict[tuple, tuple[int, int]]:
+    """(book_id, chapter) -> (1-based position in the book, chapters in book).
+
+    Chapter order within a book is a difficulty proxy (textbooks front-load
+    foundations); it is exposed so the planner can order steps, never to
+    filter results."""
+    idx: dict[tuple, int] = {}
+    for m in meta:
+        key = (m["bid"], m["chapter"])
+        ci = m.get("chapter_idx") or 0
+        if key not in idx or ci < idx[key]:
+            idx[key] = ci
+    orders: dict[int, list[tuple[int, str]]] = {}
+    for (bid, ch), ci in idx.items():
+        orders.setdefault(bid, []).append((ci, ch))
+    pos: dict[tuple, tuple[int, int]] = {}
+    for bid, lst in orders.items():
+        lst.sort()
+        for i, (_, ch) in enumerate(lst):
+            pos[(bid, ch)] = (i + 1, len(lst))
+    return pos
 
 
 def _tokens(q: str) -> list[str]:
@@ -54,7 +78,7 @@ def _search_tokens(q: str) -> list[str]:
 
 def _vector_rank(qvec: np.ndarray, mat: np.ndarray, meta: list[dict],
                  qtoks: list[str], info: dict, chunk_ids: dict,
-                 best_sim: dict, mentions: dict) -> list[tuple]:
+                 best_sim: dict, mentions: dict, pos: dict) -> list[tuple]:
     """One vector ranking: pool the top chunks, aggregate per chapter, apply
     the title-keyword boost, return chapter keys best-first."""
     sims = mat @ qvec
@@ -74,6 +98,7 @@ def _vector_rank(qvec: np.ndarray, mat: np.ndarray, meta: list[dict],
         if score > ranked.get(key, -1.0):
             ranked[key] = score
         if key not in info:
+            p, total = pos.get(key, (0, 0))
             info[key] = {
                 "book_id": m["bid"],
                 "book_title": m["title"],
@@ -83,6 +108,8 @@ def _vector_rank(qvec: np.ndarray, mat: np.ndarray, meta: list[dict],
                 "chapter": m["chapter"],
                 "page_start": m["page_start"],
                 "page_end": m["page_end"],
+                "chapter_pos": p,
+                "book_chapters": total,
                 "snippet": re.sub(r"\s+", " ", m["text"]).strip()[:420],
             }
             chunk_ids[key] = []
@@ -94,7 +121,7 @@ def _vector_rank(qvec: np.ndarray, mat: np.ndarray, meta: list[dict],
     return sorted(ranked, key=lambda k: -ranked[k])
 
 
-def _lexical_rank(query: str, info: dict, chunk_ids: dict) -> list[tuple]:
+def _lexical_rank(query: str, info: dict, chunk_ids: dict, pos: dict) -> list[tuple]:
     """One BM25 ranking, chapter keys best-first (first chunk seen wins the
     rank; a chapter appearing in several chunks is listed once)."""
     rows = store.lexical_rank(_search_tokens(query))
@@ -107,6 +134,7 @@ def _lexical_rank(query: str, info: dict, chunk_ids: dict) -> list[tuple]:
         seen.add(key)
         ranking.append(key)
         if key not in info:
+            p, total = pos.get(key, (0, 0))
             info[key] = {
                 "book_id": r["book_id"],
                 "book_title": r["title"],
@@ -116,6 +144,8 @@ def _lexical_rank(query: str, info: dict, chunk_ids: dict) -> list[tuple]:
                 "chapter": r["chapter"],
                 "page_start": r["page_start"],
                 "page_end": r["page_end"],
+                "chapter_pos": p,
+                "book_chapters": total,
                 "snippet": r["snippet"],
             }
             chunk_ids[key] = []
@@ -139,10 +169,11 @@ def search(query: str, k: int = 12, rewrites: list[str] | None = None) -> dict:
     chunk_ids: dict[tuple, list[int]] = {}
     best_sim: dict[tuple, float] = {}
     mentions: dict[tuple, int] = {}
+    pos = _chapter_positions(meta)
     for q, qvec in zip(queries, qvecs):
         rankings.append(_vector_rank(qvec, mat, meta, qtoks, info,
-                                     chunk_ids, best_sim, mentions))
-        rankings.append(_lexical_rank(q, info, chunk_ids))
+                                     chunk_ids, best_sim, mentions, pos))
+        rankings.append(_lexical_rank(q, info, chunk_ids, pos))
 
     # Reciprocal Rank Fusion across all ranking lists
     fused: dict[tuple, float] = {}
@@ -150,7 +181,7 @@ def search(query: str, k: int = 12, rewrites: list[str] | None = None) -> dict:
         for rank, key in enumerate(ranking, 1):
             fused[key] = fused.get(key, 0.0) + 1.0 / (RRF_K + rank)
     for key, score in fused.items():
-        if _is_boilerplate(info[key]["chapter"]):
+        if is_boilerplate(info[key]["chapter"]):
             fused[key] = score * 0.25
     ordered = sorted(fused, key=lambda key: -fused[key])
 
@@ -194,6 +225,8 @@ def search(query: str, k: int = 12, rewrites: list[str] | None = None) -> dict:
             "chapter": r["chapter"],
             "page_start": r["page_start"],
             "page_end": r["page_end"],
+            "chapter_pos": r["chapter_pos"],
+            "book_chapters": r["book_chapters"],
             "score": r["score"],
             "snippet": r["snippet"],
             "mentions": r["mentions"],

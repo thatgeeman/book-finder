@@ -336,11 +336,23 @@ def rewrite_query(query: str) -> list[str]:
 
 
 def _format_concept_references(per_concept: list[dict]) -> tuple[str, int]:
-    """Numbered chapter excerpts grouped under their concept heading."""
+    """Numbered chapter excerpts grouped under their concept heading.
+
+    Wires the dependency graph into the prompt: headings list explicit
+    prerequisites, chapters carry their book position (a difficulty proxy),
+    and "builds on [n]" notes link a chapter to earlier chapters of its
+    prerequisite concepts in the same book — the order-wise and semantic
+    relationship between concepts at chapter level."""
     parts = []
     n = 0
+    refnum: dict[tuple, int] = {}  # (concept, book_id, chapter) -> reference number
+    dep_by_name = {p["concept"].strip().lower(): p for p in per_concept}
     for pc in per_concept:
         header = f"### Concept: {pc['concept']}"
+        deps = [d for d in (pc.get("depends_on") or [])
+                if isinstance(d, str) and d.strip()]
+        if deps:
+            header += f" (depends on: {', '.join(deps)})"
         if pc.get("why"):
             header += f" — {pc['why']}"
         lines = [header]
@@ -354,12 +366,47 @@ def _format_concept_references(per_concept: list[dict]) -> tuple[str, int]:
                 pages = f", pp. {ch['page_start']}"
                 if ch.get("page_end") and ch["page_end"] != ch["page_start"]:
                     pages += f"-{ch['page_end']}"
+            pos = ""
+            if ch.get("chapter_pos") and ch.get("book_chapters"):
+                pos = f" (book ch. {ch['chapter_pos']} of {ch['book_chapters']})"
             author = f" by {ch['authors']}" if ch.get("authors") else ""
+            builds = _builds_on(ch, pc, dep_by_name, refnum)
+            if builds:
+                pos += f"; builds on {builds}"
             lines.append(
-                f"[{n}] {ch['book_title']}{author}, \"{ch['chapter']}\"{pages}\n"
+                f"[{n}] {ch['book_title']}{author}, \"{ch['chapter']}\"{pages}{pos}\n"
                 f"    Excerpt: {ch['snippet'][:400]}")
+            refnum[(pc["concept"].strip().lower(), ch.get("book_id"),
+                    ch["chapter"])] = n
         parts.append("\n".join(lines))
     return "\n\n".join(parts), n
+
+
+def _builds_on(ch: dict, pc: dict, dep_by_name: dict, refnum: dict) -> str:
+    """Reference numbers of earlier prerequisite-chapter hits in the same book.
+
+    Prerequisite concepts render first (validated topological order), so
+    their reference numbers are already assigned when this runs."""
+    if not pc.get("depends_on"):
+        return ""
+    pos = ch.get("chapter_pos") or 0
+    if not pos:
+        return ""
+    nums: list[int] = []
+    for d in pc["depends_on"]:
+        dep = dep_by_name.get(str(d).strip().lower())
+        if not dep:
+            continue
+        for pch in dep.get("chapters", []):
+            if pch.get("book_id") != ch.get("book_id"):
+                continue
+            ppos = pch.get("chapter_pos") or 0
+            if ppos and ppos < pos:
+                num = refnum.get((dep["concept"].strip().lower(),
+                                  pch.get("book_id"), pch["chapter"]))
+                if num and num not in nums:
+                    nums.append(num)
+    return ", ".join(f"[{x}]" for x in nums[:3])
 
 
 def synthesize_path(query: str, meta: dict, per_concept: list[dict],
@@ -369,11 +416,16 @@ def synthesize_path(query: str, meta: dict, per_concept: list[dict],
     system = _load_prompt(SYNTH_PROMPT_PATH, SYNTH_FALLBACK)
     refs_text, num_refs = _format_concept_references(per_concept)
     concepts_line = " -> ".join(pc["concept"] for pc in per_concept)
+    edges = "; ".join(
+        f"'{pc['concept']}' depends on {', '.join(pc['depends_on'])}"
+        for pc in per_concept if pc.get("depends_on"))
+    graph_line = edges or "none — planner returned no explicit edges"
     known = ", ".join(meta.get("already_known", [])) or "none stated"
     user = (
         f"Goal and background: {query}\n"
         f"Learner already knows: {known}\n"
-        f"Concepts to cover, in order: {concepts_line}\n\n"
+        f"Concepts to cover, in validated order: {concepts_line}\n"
+        f"Explicit dependency edges: {graph_line}\n\n"
         f"Retrieved chapters:\n\n{refs_text}"
     )
     entry = {
