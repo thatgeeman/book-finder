@@ -504,10 +504,11 @@ def _refs_from_groups(groups: list[dict] | None) -> list[dict]:
     return refs
 
 
-def _report_from_out(out: dict, llm: bool) -> dict:
+def _report_from_out(out: dict, llm: bool, q: str = "") -> dict:
     from .config import LLM_MODEL, REPO_URL
 
     return {
+        "question": q,
         "plan_md": out.get("reading_plan"),
         "concepts": out.get("plan_concepts"),
         "already_known": out.get("plan_already_known"),
@@ -534,6 +535,7 @@ def _report_from_history(kind: str, rid: int) -> dict | None:
             return None
         meta = row.get("plan_meta") or {}
         return {
+            "question": row.get("query"),
             "plan_md": row.get("plan"),
             "concepts": meta.get("concepts"),
             "already_known": meta.get("already_known"),
@@ -547,6 +549,7 @@ def _report_from_history(kind: str, rid: int) -> dict | None:
         return None
     out = row.get("results") or {}
     return {
+        "question": row.get("query"),
         "plan_md": out.get("reading_plan"),
         "concepts": out.get("plan_concepts"),
         "already_known": out.get("plan_already_known"),
@@ -579,7 +582,7 @@ def report_pdf(q: str = Query(""), k: int = Query(12, ge=1, le=50),
             raise HTTPException(400, "q is required (or kind + rid)")
         data = _report_from_out(
             run_search(q, k, llm, refresh,
-                       _build_filters(year_from, year_to, types, themes, code)), llm)
+                       _build_filters(year_from, year_to, types, themes, code)), llm, q)
     if data is None:
         raise HTTPException(404, "no such history entry")
     return Response(content=bytes(build_report_pdf(data)), media_type="application/pdf",

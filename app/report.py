@@ -18,6 +18,11 @@ FONT_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
 GRAY = (120, 128, 140)
 
 
+def _trunc(s: str | None, n: int = 100) -> str:
+    s = (s or "").strip()
+    return s if len(s) <= n else s[:n - 1].rstrip() + "…"
+
+
 def _md_to_text(md: str) -> str:
     """Minimal Markdown → plain text for PDF: drop emphasis/heading/code
     markers, keep structure (numbered lists, bullets)."""
@@ -71,8 +76,10 @@ def build_report_pdf(data: dict) -> bytes:
     meta = [
         f"Generated: {now:%Y-%m-%d %H:%M:%S} UTC" +
         (f"  (entry: {data.get('entry_ts') or ''})" if data.get("entry_ts") else ""),
-        f"Library: {data.get('library_root') or 'n/a'}",
     ]
+    if data.get("question"):
+        meta.append(f"Question: {_trunc(data['question'])}")
+    meta.append(f"Library: {data.get('library_root') or 'n/a'}")
     for line in meta:
         pdf.cell(0, 4.6, line, new_x="LMARGIN", new_y="NEXT")
     pdf.set_text_color(0, 0, 0)
