@@ -133,8 +133,9 @@ async function enhanceSearch(id, cb){
       const d = await r.json().catch(() => ({}));
       throw new Error(d.detail || ("HTTP " + r.status));
     }
-    toast("enhanced — now in AI plans");
-    loadCloud(); loadList();
+    toast("enhanced — moved to AI plans");
+    setTab("plans");  // switch panes so the move is visible
+    loadCloud();
   }catch(e){
     cb.checked = false; cb.disabled = false;
     toast("enhance failed: " + e.message);
@@ -183,8 +184,13 @@ function searchCard(s){
     <span class="xdel" title="delete this item" onclick='removeItem("search", ${s.id}, event)'>×</span>
     <a class="pdfx" title="export PDF report"
        href="/api/report/pdf?kind=search&rid=${s.id}">pdf</a>
+    ${s.enhanced ? `<a class="pdfx" title="this search was enhanced with AI — view it in the AI plans tab"
+       href="#" onclick='setTab("plans"); return false;'>AI plans →</a>` : ""}
     <label class="enh${llmOk && !s.enhanced ? "" : " off"}"
-           title="${llmOk ? (s.enhanced ? "already enhanced with an AI plan" : "generate an AI plan from this stored search") : "configure an LLM in settings to enable"}">
+           title="${llmOk ? (s.enhanced
+             ? "enhanced with an AI plan — open the AI plans tab to read it"
+             : "generate an AI reading plan from this stored search; it will move to the AI plans tab")
+             : "configure an LLM in settings to enable"}">
       <input type="checkbox" ${s.enhanced ? "checked" : ""} ${llmOk && !s.enhanced ? "" : "disabled"}
              onchange='enhanceSearch(${s.id}, this)'> AI</label>
     <div class="q">${esc(s.query)}</div>
