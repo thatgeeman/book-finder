@@ -131,18 +131,18 @@
   <div class="bar">
     <div>
       <h1>book<span class="b">·</span>finder</h1>
-      <div class="sub"><span id="dir"></span> · <a href="/docs" style="color:var(--accent)">implementation docs</a> · <a href="/settings" style="color:var(--accent)">settings</a> · <a href="/history" style="color:var(--accent)">history</a> · <a href="/library" style="color:var(--accent)">library</a> · <a href="#" id="issues" target="_blank" rel="noopener" style="color:var(--accent)">report issue</a> · <a href="#" id="diag" style="color:var(--accent)">copy diagnostics</a></div>
+      <div class="sub"><span id="dir"></span> · <a href="/docs" style="color:var(--accent)" title="How it works">implementation docs</a> · <a href="/settings" style="color:var(--accent)" title="Edit config">settings</a> · <a href="/history" style="color:var(--accent)" title="Past searches & plans">history</a> · <a href="/library" style="color:var(--accent)" title="Browse ingested books">library</a> · <a href="#" id="issues" target="_blank" rel="noopener" style="color:var(--accent)" title="Open an issue template">report issue</a> · <a href="#" id="diag" style="color:var(--accent)" title="Copy environment info">copy diagnostics</a></div>
     </div>
     <div>
       <button id="rebuild" title="Re-index every book from scratch">↻ full rebuild</button>
-      <button id="resync" class="primary">⇅ resync<span id="pending"></span></button>
+      <button id="resync" class="primary" title="Scan for new, changed or removed books">⇅ resync<span id="pending"></span></button>
     </div>
   </div>
   <div class="stats" id="stats"></div>
 
   <div id="progress"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
       <div id="progtext" style="flex:1"></div>
-      <button id="stopsync" style="display:none;padding:4px 12px;font-size:12px">stop</button>
+      <button id="stopsync" style="display:none;padding:4px 12px;font-size:12px" title="Pause sync between books">stop</button>
     </div>
     <div class="track"><div class="fill" id="fill"></div></div>
     <div class="cur" id="cur"></div>
@@ -150,11 +150,11 @@
 
   <div class="searchrow">
     <input id="q" type="text" placeholder="What do you want to learn about? e.g. breadth-first search, kv cache, attention…" autofocus>
-    <button class="primary" id="go">Search</button>
+    <button class="primary" id="go" title="Search the library">Search</button>
   </div>
   <div class="opts">
-    <label><input type="checkbox" id="llm"> AI reading plan <span id="llmstate"></span></label>
-    <a href="#" id="scopeToggle" style="margin-left:12px">scope ⌄</a>
+    <label title="Synthesize a reading plan with the LLM"><input type="checkbox" id="llm"> AI reading plan <span id="llmstate"></span></label>
+    <a href="#" id="scopeToggle" style="margin-left:12px" title="Year / type / code / theme filters">scope ⌄</a>
     <button id="pdfbtn" type="button" title="export a PDF report"
             style="display:none">⬇ PDF</button>
   </div>
@@ -166,12 +166,12 @@
     <label><input type="checkbox" class="ftype" value="notes"> notes</label>
     <label>code <select id="fsel"><option value="">any</option><option value="heavy">code-heavy</option><option value="light">less code</option></select></label>
     <label>themes <input id="fthemes" placeholder="comma, separated" style="width:150px"></label>
-    <button id="sclear" type="button">clear</button>
+    <button id="sclear" type="button" title="Clear all scope filters">clear</button>
   </div>
   <div class="meta" id="meta"></div>
   <div class="meta" id="planprog" style="display:none; margin-top:-4px; color:var(--accent)"></div>
   <div class="meta" id="rerunrow" style="display:none; margin-top:-6px">
-    <a href="#" id="rerun">⌦ rerun search</a>
+    <a href="#" id="rerun" title="Recompute, bypassing caches">⌦ rerun search</a>
     <span style="margin-left:8px">— recomputes if you ingested more books since</span>
   </div>
   <div class="topicsrow" id="topicsrow"></div>
@@ -258,7 +258,7 @@ async function poll(){
 let LASTQ = "", LASTK = 12, LASTTOPICS = [];
 function renderTopics(){
   $("topicsrow").innerHTML = LASTTOPICS.map(t =>
-    `<span class="tchip" title="remove tag">${esc(t)}<span class="x"
+    `<span class="tchip" title="topic tag from stored results">${esc(t)}<span class="x" title="remove tag"
       onclick="removeSearchTag('${t.replace(/'/g,"\\'")}')">×</span></span>`).join("");
 }
 async function removeSearchTag(t){
@@ -286,7 +286,7 @@ function render(data, q){
       knownHtml = `<div class="planknown">skipping — already known: ${data.plan_already_known.map(esc).join(", ")}</div>`;
     }
     $("plan").innerHTML =
-      `<div class="planhead" onclick="togglePlan()"><span id="planchev">▾</span> <b>AI reading plan</b>` +
+      `<div class="planhead" onclick="togglePlan()" title="Expand / collapse"><span id="planchev">▾</span> <b>AI reading plan</b>` +
       `${data.plan_cached ? '<span class="meta" style="margin-left:8px">· stored</span>' : ""}` +
       `${data.plan_ms ? `<span class="meta" style="margin-left:8px">· took ${Math.round(data.plan_ms / 1000)}s</span>` : ""}</div>` +
       conceptsHtml + knownHtml +
@@ -325,8 +325,8 @@ function render(data, q){
       </summary>
       <div class="gbody">${chapters}
         <div class="gactions">
-          <button class="open" data-act="reveal" data-path="${esc(g.rel_path)}">open file location</button>
-          <button class="open" data-act="copy" data-path="${esc(g.rel_path)}">copy path</button>
+          <button class="open" data-act="reveal" data-path="${esc(g.rel_path)}" title="Show the file in Finder">open file location</button>
+          <button class="open" data-act="copy" data-path="${esc(g.rel_path)}" title="Copy the file path">copy path</button>
         </div>
       </div>
     </details>`;

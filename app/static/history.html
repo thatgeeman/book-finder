@@ -80,14 +80,14 @@
   <div class="sub">Replayed from stored logs — nothing is re-searched or re-generated.</div>
   <div id="cloud"></div>
   <div class="tabs">
-    <div class="tab active" id="tab-searches" onclick="setTab('searches')">searches</div>
-    <div class="tab" id="tab-plans" onclick="setTab('plans')">AI plans</div>
+    <div class="tab active" id="tab-searches" onclick="setTab('searches')" title="Past searches">searches</div>
+    <div class="tab" id="tab-plans" onclick="setTab('plans')" title="Generated AI plans">AI plans</div>
   </div>
   <div id="list"></div>
   <div class="pager">
-    <button id="prev" onclick="go(-1)">← prev</button>
+    <button id="prev" onclick="go(-1)" title="Previous page">← prev</button>
     <span id="pg" style="color:var(--dim)"></span>
-    <button id="next" onclick="go(1)">next →</button>
+    <button id="next" onclick="go(1)" title="Next page">next →</button>
   </div>
 <script>
 const $ = id => document.getElementById(id);
@@ -149,7 +149,7 @@ async function loadCloud(){
     const sz = 11 + Math.round(8 * t.count / max);
     const js = JSON.stringify({everywhere: true, topic: t.tag}).replace(/"/g, "&quot;");
     return `<span class="tag ${t.tag===tag?'active':''}" style="font-size:${sz}px"
-     ><span onclick="setTag('${t.tag.replace(/'/g,"\\'")}')">${esc(t.tag)}</span>` +
+     ><span onclick="setTag('${t.tag.replace(/'/g,"\\'")}')" title="Filter history by this tag">${esc(t.tag)}</span>` +
      ` <sup>${t.count}</sup><span class="x" title="remove from all history"
      onclick='removeTopic(${js}, event)'>×</span></span>`;
   }).join("");
@@ -167,8 +167,8 @@ function topicChips(topics, payload){
   return (topics||[]).map(t => {
     const p = Object.assign({}, payload, {topic: t});
     const js = JSON.stringify(p).replace(/"/g, "&quot;");
-    return `<span class="tag" style="font-size:11px" title="remove tag">${esc(t)}` +
-      `<span class="x" onclick='removeTopic(${js}, event)'>×</span></span>`;
+    return `<span class="tag" style="font-size:11px" title="tag">${esc(t)}` +
+      `<span class="x" title="remove from this entry" onclick='removeTopic(${js}, event)'>×</span></span>`;
   }).join(" ");
 }
 function searchCard(s){

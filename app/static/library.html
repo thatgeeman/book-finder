@@ -78,9 +78,9 @@
     <div class="sub" style="margin:8px 0">prio moves a book to the front of the ingest queue, effective for the next slot even mid-run.</div>
     <div id="pending"></div>
     <div class="pager" style="justify-content:flex-start">
-      <button id="pprev" onclick="pgo(-1)">← prev</button>
+      <button id="pprev" onclick="pgo(-1)" title="Previous page">← prev</button>
       <span id="ppg" style="color:var(--dim)"></span>
-      <button id="pnext" onclick="pgo(1)">next →</button>
+      <button id="pnext" onclick="pgo(1)" title="Next page">next →</button>
     </div>
   </details>
 
@@ -88,9 +88,9 @@
     <summary><h2 style="display:inline"><span class="count" id="icount"></span> ingested</h2></summary>
     <div id="ingested" style="margin-top:12px"></div>
     <div class="pager">
-      <button id="prev" onclick="go(-1)">← prev</button>
+      <button id="prev" onclick="go(-1)" title="Previous page">← prev</button>
       <span id="pg" style="color:var(--dim)"></span>
-      <button id="next" onclick="go(1)">next →</button>
+      <button id="next" onclick="go(1)" title="Next page">next →</button>
     </div>
   </details>
 
