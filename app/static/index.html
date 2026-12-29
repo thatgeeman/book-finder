@@ -89,6 +89,9 @@
   .pdfbtn { background: var(--panel2); color: var(--text); border: 1px solid var(--border);
             border-radius: 6px; padding: 3px 10px; cursor: pointer; margin-left: 10px; }
   .pdfbtn:hover { border-color: var(--accent); }
+  /* long single tokens (e.g. a 100-char word) must wrap, not overflow */
+  .q, .gtitle, .chapter, .snippet, .gpath, .meta, #plantext, .planpath,
+  .planknown { overflow-wrap: anywhere; }
   .gmeta { color: var(--dim); font-size: 12px; }
   .gpath { color: var(--dim); font-size: 11px; margin-left: auto; max-width: 260px;
            overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

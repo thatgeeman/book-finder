@@ -71,6 +71,8 @@
            background: var(--panel2); border: 1px solid var(--border);
            color: var(--text); border-radius: 8px; padding: 8px 14px;
            font-size: 13px; z-index: 50; }
+  /* long single tokens (e.g. a 100-char word) must wrap, not overflow */
+  .q, .meta, .books, .plan, .tag { overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
