@@ -25,7 +25,7 @@ from . import config as _config
 from . import settings as app_settings
 from .ingest import JOB, compute_diff, missing_suggestions
 from .llm import llm_available
-from .search import search
+from .search import is_boilerplate, search
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -487,11 +487,14 @@ def _git_commit() -> str | None:
 
 def _refs_from_groups(groups: list[dict] | None) -> list[dict]:
     """Number every chapter of the grouped results — used for search-only
-    reports (and history rows) that have no stored agentic refs."""
+    reports (and history rows) that have no stored agentic refs. Boilerplate
+    (index/cover/…) is excluded: it is never a meaningful report reference."""
     refs: list[dict] = []
     n = 0
     for g in groups or []:
         for c in g.get("chapters", []):
+            if is_boilerplate(c.get("chapter") or ""):
+                continue
             n += 1
             refs.append({
                 "n": c.get("ref_n") or n, "concept": c.get("via"),

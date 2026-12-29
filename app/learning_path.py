@@ -218,6 +218,8 @@ def _enhance(query: str, results: dict, chunks_count: int | None,
     seen: set = set()
     for g in results.get("groups") or []:
         for ch in g.get("chapters", []):
+            if is_boilerplate(ch.get("chapter") or ""):
+                continue
             key = (g.get("book_id"), ch.get("chapter"))
             if key in seen:
                 continue

@@ -13,6 +13,7 @@ import multiprocessing as mp
 import os
 import threading
 import traceback
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -67,10 +68,16 @@ def embed_texts(texts: list[str], model_idx: int = 0) -> np.ndarray:
     return _normalize(np.asarray(list(model.embed(texts, batch_size=64)), dtype=np.float32))
 
 
-def embed_query(text: str) -> np.ndarray:
+@lru_cache(maxsize=256)
+def _embed_query_cached(text: str) -> np.ndarray:
     model = get_embedding_model()
     vec = np.asarray(list(model.query_embed([text]))[0], dtype=np.float32)
     return _normalize(vec.reshape(1, -1))[0]
+
+
+def embed_query(text: str) -> np.ndarray:
+    # LRU: rewrites, planner concepts and repeated searches reuse embeddings
+    return _embed_query_cached(text)
 
 
 # ---------------------------------------------------------------------------
@@ -217,10 +224,14 @@ def _embed_and_store(rel: str, mtime: float, size: int, book, model_idx: int = 0
             )
             from . import metadata
 
-            store.save_book(conn, rel, mtime, size, book, vectors,
-                            meta=metadata.derive(
-                                rel, book.title, book.authors, book.page_count,
-                                [c.text for c in book.chunks]))
+            book_meta = metadata.derive(
+                rel, book.title, book.authors, book.page_count,
+                [c.text for c in book.chunks])
+            book_id = store.save_book(conn, rel, mtime, size, book, vectors,
+                                      meta=book_meta)
+            # keep the in-memory matrix in sync so searches never reload
+            # the whole thing mid-ingestion
+            store.extend_vec_cache(book_id, rel, book, book_meta, vectors)
             store.dequeue(rel, conn)
         else:
             store.mark_book(conn, rel, mtime, size, book.fmt, "skipped",

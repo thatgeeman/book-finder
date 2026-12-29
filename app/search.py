@@ -33,7 +33,7 @@ _BOILERPLATE = (
     "index", "table of contents", "contents", "glossary", "bibliography",
     "references", "symbols", "abbreviations", "copyright", "contributors",
     "acknowledg", "preface", "foreword", "about the author", "about this book",
-    "summary", "exercises", "outline", "roadmap",
+    "summary", "exercises", "outline", "roadmap", "cover",
 )
 
 

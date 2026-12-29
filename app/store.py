@@ -285,6 +285,38 @@ def save_book(conn: sqlite3.Connection, rel_path: str, mtime: float, size: int, 
     return book_id
 
 
+def extend_vec_cache(book_id: int, rel_path: str, book, meta: dict | None,
+                     vectors: np.ndarray):
+    """Append a freshly committed book's vectors to the in-memory matrix.
+
+    Without this, every ingest commit invalidates the whole matrix and the
+    next search pays a full reload — seconds to minutes at large libraries.
+    Here the committed book replaces its own rows; count stays in sync with
+    the database, so searches hit memory mid-run."""
+    meta = meta or {}
+    new_rows = [{
+        "cid": -1, "chapter": c.chapter, "chapter_idx": c.chapter_idx,
+        "page_start": c.page_start, "page_end": c.page_end, "text": c.text,
+        "bid": book_id, "rel_path": rel_path, "title": book.title,
+        "authors": meta.get("authors") or book.authors, "format": book.fmt,
+        "pub_year": meta.get("pub_year"), "doc_type": meta.get("doc_type"),
+        "code_density": meta.get("code_density"),
+    } for c in book.chunks]
+    with _VEC_LOCK:
+        old_mat, old_meta = _VEC_MEM["mat"], _VEC_MEM["meta"]
+        if old_mat is None:
+            return  # memory not loaded yet; the npz/DB path will handle it
+        keep = [m["bid"] != book_id for m in old_meta]
+        parts = []
+        if any(keep):
+            parts.append(old_mat[np.array(keep)])
+        if vectors is not None and len(vectors):
+            parts.append(vectors)
+        mat = np.vstack(parts) if parts else old_mat[:0]
+        meta_rows = [m for m, k in zip(old_meta, keep) if k] + new_rows
+        _VEC_MEM.update(mat=mat, meta=meta_rows, count=len(meta_rows))
+
+
 def mark_book(conn: sqlite3.Connection, rel_path: str, mtime: float, size: int,
               fmt: str, status: str, note: str):
     conn.execute(
@@ -1054,10 +1086,11 @@ def save_vector_cache(mat: np.ndarray, meta_rows: list[dict]):
 def rebuild_vector_cache():
     mat, meta = _load_matrix_from_db()
     save_vector_cache(mat, meta)
-    # invalidate the in-memory copy so the next search picks up the fresh npz
+    # update the in-memory tier in place so the next search is a cache hit
     with _VEC_LOCK:
-        _VEC_MEM["mat"] = None
-        _VEC_MEM["count"] = -1
+        _VEC_MEM["mat"] = mat
+        _VEC_MEM["meta"] = meta
+        _VEC_MEM["count"] = len(meta)
 
 
 def vector_cache_age() -> float | None:
