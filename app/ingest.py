@@ -104,7 +104,12 @@ def scan_files() -> dict[str, tuple[float, int]]:
                 continue
         except Exception:
             pass
-        st = path.stat()
+        try:
+            st = path.stat()
+        except OSError:
+            # file vanished between rglob and stat (cloud-synced library) —
+            # skip it rather than failing the whole scan
+            continue
         found[str(rel)] = (st.st_mtime, st.st_size)
     return found
 
@@ -227,11 +232,11 @@ def _embed_and_store(rel: str, mtime: float, size: int, book, model_idx: int = 0
             book_meta = metadata.derive(
                 rel, book.title, book.authors, book.page_count,
                 [c.text for c in book.chunks])
-            book_id = store.save_book(conn, rel, mtime, size, book, vectors,
-                                      meta=book_meta)
+            book_id, cids = store.save_book(conn, rel, mtime, size, book, vectors,
+                                            meta=book_meta)
             # keep the in-memory matrix in sync so searches never reload
             # the whole thing mid-ingestion
-            store.extend_vec_cache(book_id, rel, book, book_meta, vectors)
+            store.extend_vec_cache(book_id, rel, book, book_meta, vectors, cids)
             store.dequeue(rel, conn)
         else:
             store.mark_book(conn, rel, mtime, size, book.fmt, "skipped",
@@ -304,6 +309,7 @@ class IngestionJob:
             "message": "",
         }
         self._stop = threading.Event()
+        self._pending_model_stamp = False
 
     def start(self, full: bool = False) -> bool:
         with self.lock:
@@ -388,11 +394,14 @@ class IngestionJob:
         status_lock = threading.Lock()  # guards st from embedder threads
 
         store.init_db()
-        # model changed -> everything must be re-embedded
+        # model changed -> everything must be re-embedded. The new model is
+        # only stamped AFTER a completed rebuild (see _finish_run); stamping
+        # now would let an interrupted rebuild look complete and leave a
+        # mixed old/new vector space that no future sync re-detects.
         if store.stored_model() not in (None, EMBEDDING_MODEL):
             full = True
             st["message"] = "embedding model changed, full rebuild"
-        store.set_model()
+            self._pending_model_stamp = True
 
         disk = scan_files()
         if full:
@@ -467,6 +476,18 @@ class IngestionJob:
             result_q: qu.Queue = qu.Queue(maxsize=workers * 2)
             dispatch_done = threading.Event()
 
+            def put_res(item) -> bool:
+                """Queue a result, but never block past a stop request (the
+                embedders drain-and-exit on stop, so a full queue would
+                otherwise wedge the dispatcher forever and leak the pool)."""
+                while not self._stop.is_set():
+                    try:
+                        result_q.put(item, timeout=0.5)
+                        return True
+                    except qu.Full:
+                        continue
+                return False
+
             def dispatcher() -> None:
                 with cf.ProcessPoolExecutor(max_workers=workers, mp_context=_MP_CONTEXT) as pool:
                     inflight: dict[cf.Future, str] = {}
@@ -492,7 +513,10 @@ class IngestionJob:
                                 inflight, return_when=cf.FIRST_COMPLETED, timeout=0.5)
                             for fut in done:
                                 rel = inflight.pop(fut)
-                                result_q.put((rel, fut))  # blocks at backpressure cap
+                                if not put_res((rel, fut)):
+                                    pool.shutdown(wait=False, cancel_futures=True)
+                                    inflight.clear()
+                                    break
                                 while len(inflight) < workers and maybe_submit():
                                     pass
                     finally:
@@ -557,6 +581,12 @@ class IngestionJob:
             pass
         st = self.status
         if st["state"] == "running":
+            # a model-change rebuild only becomes the stored model once it has
+            # actually completed; an interrupted run leaves the old stamp so the
+            # mismatch is re-detected and the rebuild re-promoted
+            if self._pending_model_stamp:
+                store.set_model()
+                self._pending_model_stamp = False
             st["state"] = "done"
 
 

@@ -23,8 +23,8 @@ port: 8181
 allow_remote: false
 
 # Parallel book extraction during ingestion. Workers run in separate
-# processes (extracting is CPU-bound Python) while a single owner thread
-# embeds and writes to the database, so SQLite stays single-writer.
+# processes (extracting is CPU-bound Python) and feed a queue drained by the
+# embedding threads below, each committing in its own short WAL transaction.
 # 1 disables parallelism. Sensible range: 1-8.
 ingest:
   workers: 2

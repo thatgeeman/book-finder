@@ -1,12 +1,13 @@
 """SQLite-backed book/chunk store + numpy vector cache.
 
 Everything lives under RAG_DIR (inside the synced books folder). The SQLite
-file is the source of truth; matrix.npy is a derived cache for fast startup,
+file is the source of truth; vectors.npz is a derived cache for fast startup,
 rebuilt automatically when stale or missing.
 """
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -157,7 +158,11 @@ def lexical_rank(tokens: list[str], limit: int = 60,
     if not tokens:
         return []
     match = " OR ".join('"' + t.replace('"', " ") + '"' for t in tokens)
+    # only live books: the vector side restricts to indexed/missing, so the
+    # lexical side must too, or stale chunks of error/skipped books surface
     where, params = book_filter_sql(filters)
+    status = "b.status IN ('indexed','missing')"
+    where = f"{status} AND {where}" if where else status
     try:
         with connect() as conn:
             rows = conn.execute(
@@ -170,13 +175,18 @@ def lexical_rank(tokens: list[str], limit: int = 60,
                          WHERE chunks_fts MATCH ?) f
                    JOIN chunks c ON c.id = f.rowid
                    JOIN books b ON b.id = c.book_id
-                   {("WHERE " + where) if where else ""}
+                   WHERE {where}
                    ORDER BY f.s ASC LIMIT ?""",
                 [match, *params, limit],
             ).fetchall()
     except sqlite3.OperationalError:
         return []  # index not built yet on this database
     return [dict(r) for r in rows]
+
+
+def _like_escape(s: str) -> str:
+    """Escape LIKE wildcards so user input matches literally (not as %/_)."""
+    return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def book_filter_sql(f: dict | None) -> tuple[str, list]:
@@ -197,8 +207,8 @@ def book_filter_sql(f: dict | None) -> tuple[str, list]:
         clauses.append(f"b.doc_type IN ({','.join('?' * len(types))})")
         params.extend(types)
     for t in f.get("themes") or []:
-        clauses.append("b.tags LIKE ?")
-        params.append(f'%"{t.strip().lower()}"%')
+        clauses.append("b.tags LIKE ? ESCAPE '\\'")
+        params.append(f'%"{_like_escape(t.strip().lower())}"%')
     band = f.get("code")
     if band == "heavy":
         clauses.append("b.code_density >= 0.4")
@@ -282,11 +292,15 @@ def save_book(conn: sqlite3.Connection, rel_path: str, mtime: float, size: int, 
             for i, c in enumerate(book.chunks)
         ],
     )
-    return book_id
+    # the deleted-then-reinserted ids, in insert order == vectors order; the
+    # in-memory matrix needs real cids so lexical hits can map rowid -> row
+    cids = [r["id"] for r in conn.execute(
+        "SELECT id FROM chunks WHERE book_id=? ORDER BY id", (book_id,))]
+    return book_id, cids
 
 
 def extend_vec_cache(book_id: int, rel_path: str, book, meta: dict | None,
-                     vectors: np.ndarray):
+                     vectors: np.ndarray, cids: list[int] | None = None):
     """Append a freshly committed book's vectors to the in-memory matrix.
 
     Without this, every ingest commit invalidates the whole matrix and the
@@ -294,14 +308,16 @@ def extend_vec_cache(book_id: int, rel_path: str, book, meta: dict | None,
     Here the committed book replaces its own rows; count stays in sync with
     the database, so searches hit memory mid-run."""
     meta = meta or {}
+    cids = cids or []
     new_rows = [{
-        "cid": -1, "chapter": c.chapter, "chapter_idx": c.chapter_idx,
+        "cid": cids[i] if i < len(cids) else -1,
+        "chapter": c.chapter, "chapter_idx": c.chapter_idx,
         "page_start": c.page_start, "page_end": c.page_end, "text": c.text,
         "bid": book_id, "rel_path": rel_path, "title": book.title,
         "authors": meta.get("authors") or book.authors, "format": book.fmt,
         "pub_year": meta.get("pub_year"), "doc_type": meta.get("doc_type"),
         "code_density": meta.get("code_density"),
-    } for c in book.chunks]
+    } for i, c in enumerate(book.chunks)]
     with _VEC_LOCK:
         old_mat, old_meta = _VEC_MEM["mat"], _VEC_MEM["meta"]
         if old_mat is None:
@@ -456,7 +472,10 @@ def find_search(query_norm: str, k: int, chunks_count: int) -> dict | None:
         ).fetchone()
     if not row:
         return None
-    data = json.loads(row["results"])
+    try:
+        data = json.loads(row["results"])
+    except ValueError:
+        return None  # corrupt stored row: treat as a cache miss, not a 500
     data.setdefault("topics", _row_topics(row))
     data["cached"] = True
     data["ms"] = row["ms"]
@@ -496,8 +515,8 @@ def remove_topic_everywhere(topic: str) -> int:
     for table in ("searches", "plans"):
         with connect() as conn:
             rows = conn.execute(
-                f"SELECT id, topics FROM {table} WHERE topics LIKE ?",
-                (f'%"{topic}"%',)).fetchall()
+                f"SELECT id, topics FROM {table} WHERE topics LIKE ? ESCAPE '\\'",
+                (f'%"{_like_escape(topic)}"%',)).fetchall()
             for r in rows:
                 topics = [t for t in _row_topics(r) if t != topic]
                 conn.execute(f"UPDATE {table} SET topics=? WHERE id=?",
@@ -559,8 +578,8 @@ def mark_search_enhanced(row_id: int) -> None:
 def list_searches(page: int = 0, per_page: int = 5, tag: str = "") -> dict:
     where, args = "WHERE 1=1", []
     if tag:
-        where += " AND topics LIKE ?"
-        args.append(f'%"{tag.lower()}"%')
+        where += " AND topics LIKE ? ESCAPE '\\'"
+        args.append(f'%"{_like_escape(tag.lower())}"%')
     with connect() as conn:
         total = conn.execute(f"SELECT COUNT(*) c FROM searches {where}", args).fetchone()["c"]
         rows = conn.execute(
@@ -580,7 +599,10 @@ def list_searches(page: int = 0, per_page: int = 5, tag: str = "") -> dict:
             d["topics"] = json.loads(d["topics"]) if d.get("topics") else []
         except ValueError:
             d["topics"] = []
-        data = json.loads(d.pop("results"))
+        try:
+            data = json.loads(d.pop("results"))
+        except ValueError:
+            continue  # skip a corrupt row rather than 500ing the whole page
         groups = data.get("groups", [])
         d["books"] = [g.get("book_title", "") for g in groups[:4]]
         d["chapters"] = sum(len(g.get("chapters", [])) for g in groups)
@@ -632,8 +654,8 @@ def list_plans(page: int = 0, per_page: int = 5, tag: str = "") -> dict:
     where = "WHERE ok=1 AND plan IS NOT NULL AND plan != ''"
     args: list = []
     if tag:
-        where += " AND topics LIKE ?"
-        args.append(f'%"{tag.lower()}"%')
+        where += " AND topics LIKE ? ESCAPE '\\'"
+        args.append(f'%"{_like_escape(tag.lower())}"%')
     with connect() as conn:
         total = conn.execute(f"SELECT COUNT(*) c FROM plans {where}", args).fetchone()["c"]
         rows = conn.execute(
@@ -745,8 +767,8 @@ def list_documents_paged(page: int = 0, per_page: int = 10, q: str = "") -> dict
     All keywords must match the title (case-insensitive)."""
     clauses, args = ["1=1"], []
     for kw in q.lower().split():
-        clauses.append("lower(b.title) LIKE ?")
-        args.append(f"%{kw}%")
+        clauses.append("lower(b.title) LIKE ? ESCAPE '\\'")
+        args.append(f"%{_like_escape(kw)}%")
     where = " AND ".join(clauses)
     with connect() as conn:
         total = conn.execute(f"SELECT COUNT(*) c FROM books b WHERE {where}", args).fetchone()["c"]
@@ -1054,15 +1076,24 @@ def load_vectors() -> tuple[np.ndarray, list[dict]]:
     return mat, meta_rows
 
 
+def max_chunk_id() -> int:
+    with connect() as conn:
+        r = conn.execute("SELECT COALESCE(MAX(id), 0) m FROM chunks").fetchone()
+    return int(r["m"])
+
+
 def _load_vectors_from_disk_or_db() -> tuple[np.ndarray, list[dict]]:
     if MATRIX_PATH.exists():
         try:
             data = np.load(MATRIX_PATH, allow_pickle=False)
             mat = data["mat"]
             meta_rows = json.loads(data["meta"].tobytes().decode())
+            # count alone misses same-size changes (a re-chunked book); the
+            # max chunk id moves whenever any chunk was deleted/inserted
             if (chunk_count() == len(meta_rows) and meta_rows
-                    and "pub_year" in meta_rows[0]):
-                return mat, meta_rows  # npz pre-dating the meta columns is stale
+                    and "pub_year" in meta_rows[0]
+                    and int(data["maxid"][0]) == max_chunk_id()):
+                return mat, meta_rows
         except Exception:
             pass
     mat, meta_rows = _load_matrix_from_db()
@@ -1073,12 +1104,14 @@ def _load_vectors_from_disk_or_db() -> tuple[np.ndarray, list[dict]]:
 def save_vector_cache(mat: np.ndarray, meta_rows: list[dict]):
     try:
         RAG_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = f"{MATRIX_PATH}.tmp{os.getpid()}.npz"
         np.savez_compressed(
-            str(MATRIX_PATH) + ".tmp",
+            tmp,
             mat=mat,
             meta=np.frombuffer(json.dumps(meta_rows).encode(), dtype=np.uint8),
+            maxid=np.array([max_chunk_id()]),
         )
-        Path(str(MATRIX_PATH) + ".tmp.npz").replace(MATRIX_PATH)
+        Path(tmp).replace(MATRIX_PATH)
     except Exception:
         pass  # cache is best-effort
 

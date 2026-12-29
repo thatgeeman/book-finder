@@ -116,6 +116,7 @@
 <script>
 const $ = id => document.getElementById(id);
 const TOKEN = (document.querySelector('meta[name=bf-token]') || {}).content || "";
+const esc = s => (s || "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
 async function load(){
   const d = await (await fetch("/api/config")).json();
@@ -256,10 +257,10 @@ async function loadMissing(){
     if (!d.books.length){ box.textContent = "No missing books — everything indexed is present on disk."; return; }
     box.innerHTML = d.books.map((b, i) => `
       <div class="missrow">
-        <span class="path">${b.rel_path}</span>
+        <span class="path">${esc(b.rel_path)}</span>
         ${b.candidates.length
-          ? `<select id="cand${i}">${b.candidates.map(c => `<option>${c}</option>`).join("")}</select>
-             <button onclick="relink('${b.rel_path.replace(/'/g, "\\'")}', ${i})">relink</button>`
+          ? `<select id="cand${i}">${b.candidates.map(c => `<option>${esc(c)}</option>`).join("")}</select>
+             <button data-act="relink" data-old="${esc(b.rel_path)}" data-i="${i}">relink</button>`
           : `<span class="hint">no candidate file in library yet — drop the file anywhere in the books folder</span>`}
       </div>`).join("");
   } catch(e){}
@@ -274,12 +275,17 @@ async function relink(oldrel, i){
   const d = await r.json();
   if (r.ok){
     $("missingbox").insertAdjacentHTML("afterbegin",
-      `<div class="hint" style="color:var(--accent2);margin-bottom:6px">Relinked → ${newrel}. It will re-index on the next sync if the content differs.</div>`);
+      `<div class="hint" style="color:var(--accent2);margin-bottom:6px">Relinked → ${esc(newrel)}. It will re-index on the next sync if the content differs.</div>`);
     loadMissing();
   } else {
     alert("relink failed: " + (d.detail || r.status));
   }
 }
+document.addEventListener("click", e => {
+  const el = e.target.closest('[data-act="relink"]');
+  if (!el) return;
+  relink(el.dataset.old, parseInt(el.dataset.i, 10));
+});
 
 load();
 syncControl();

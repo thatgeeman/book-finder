@@ -81,12 +81,21 @@ def _vector_rank(qvec: np.ndarray, mat: np.ndarray, meta: list[dict],
                  best_sim: dict, mentions: dict, pos: dict,
                  mask: np.ndarray | None) -> list[tuple]:
     """One vector ranking: pool the top chunks, aggregate per chapter, apply
-    the title-keyword boost, return chapter keys best-first."""
+    the title-keyword boost, return chapter keys best-first.
+
+    `mask` (a scope filter) restricts BOTH the candidate pool and the ranking,
+    so out-of-scope books can never leak into results as padding."""
     sims = mat @ qvec
     if mask is not None:
-        sims = np.where(mask, sims, -2.0)  # scope filter: exclude out-of-scope books
-    pool_n = min(CHUNK_POOL, len(sims))
-    top_idx = np.argpartition(-sims, pool_n - 1)[:pool_n]
+        cand = np.nonzero(mask)[0]
+        if cand.size == 0:
+            return []
+        sims_c = sims[cand]
+    else:
+        cand = np.arange(len(sims))
+        sims_c = sims
+    pool_n = min(CHUNK_POOL, cand.size)
+    top_idx = cand[np.argpartition(-sims_c, pool_n - 1)[:pool_n]]
     top_idx = top_idx[np.argsort(-sims[top_idx])]
 
     ranked: dict[tuple, float] = {}
@@ -128,9 +137,13 @@ def _vector_rank(qvec: np.ndarray, mat: np.ndarray, meta: list[dict],
 
 
 def _lexical_rank(query: str, info: dict, chunk_ids: dict, pos: dict,
-                  filters: dict | None) -> list[tuple]:
+                  filters: dict | None, cid_to_row: dict[int, int]) -> list[tuple]:
     """One BM25 ranking, chapter keys best-first (first chunk seen wins the
-    rank; a chapter appearing in several chunks is listed once)."""
+    rank; a chapter appearing in several chunks is listed once).
+
+    FTS returns chunks.id rowids; the matrix is a compacted array whose row
+    i holds meta[i]["cid"], so rowids are translated to row indices here (a
+    rowid with no matrix row simply contributes no scorable id)."""
     rows = store.lexical_rank(_search_tokens(query), filters=filters)
     seen: set[tuple] = set()
     ranking: list[tuple] = []
@@ -140,6 +153,9 @@ def _lexical_rank(query: str, info: dict, chunk_ids: dict, pos: dict,
             continue
         seen.add(key)
         ranking.append(key)
+        row = cid_to_row.get(int(r["chunk_id"]))
+        if row is not None:
+            chunk_ids.setdefault(key, []).append(row)
         if key not in info:
             p, total = pos.get(key, (0, 0))
             info[key] = {
@@ -158,8 +174,6 @@ def _lexical_rank(query: str, info: dict, chunk_ids: dict, pos: dict,
                 "code_density": r.get("code_density"),
                 "snippet": r["snippet"],
             }
-            chunk_ids[key] = []
-        chunk_ids[key].append(r["chunk_id"])
     return ranking
 
 
@@ -187,10 +201,12 @@ def search(query: str, k: int = 12, rewrites: list[str] | None = None,
     best_sim: dict[tuple, float] = {}
     mentions: dict[tuple, int] = {}
     pos = _chapter_positions(meta)
+    cid_to_row = {int(m["cid"]): i for i, m in enumerate(meta)
+                  if m.get("cid") not in (None, -1)}
     for q, qvec in zip(queries, qvecs):
         rankings.append(_vector_rank(qvec, mat, meta, qtoks, info,
                                      chunk_ids, best_sim, mentions, pos, mask))
-        rankings.append(_lexical_rank(q, info, chunk_ids, pos, filters))
+        rankings.append(_lexical_rank(q, info, chunk_ids, pos, filters, cid_to_row))
 
     # Reciprocal Rank Fusion across all ranking lists
     fused: dict[tuple, float] = {}

@@ -75,10 +75,11 @@ at once. SQLite stays safe because each embedder commits in its own WAL
 connection and writes are brief and serialized by the engine. Processes are
 used, not threads, because text cleaning is CPU-bound Python and threads would
 not parallelize it; the process pool is bounded to `workers` books in flight,
-so memory stays flat regardless of library size. All database writes happen on
-the owner thread, which keeps SQLite single-writer (WAL) and removes any need
-for file-lock coordination between workers. `workers: 1` keeps a serial fast
-path and is also used automatically for runs of one book.
+so memory stays flat regardless of library size. Database writes happen on the
+embedder threads (each in its own short WAL transaction); SQLite's WAL mode
+serializes them, so no file-lock coordination between workers is needed.
+`workers: 1` keeps a serial fast path and is also used automatically for runs
+of one book.
 
 Auto-pickup so new books never wait for a manual resync: with
 `ingest.chain` (default on), a run chains batches until the diff is empty —

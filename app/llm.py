@@ -105,14 +105,18 @@ def _count_chapters(groups: list[dict]) -> int:
     return sum(len(g["chapters"][:4]) for g in groups[:6])
 
 
-def _log(entry: dict) -> None:
-    """Dual-write the call to the JSONL file and the plans table."""
+def _log(entry: dict, persist: bool = True) -> None:
+    """Dual-write the call to the JSONL file and the plans table. `persist`
+    is False for scope-filtered runs, whose plan must not poison the
+    unscoped plan cache (the cache key carries no scope)."""
     try:
         LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
         with LOG_PATH.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except OSError:
         pass  # logging must never break search
+    if not persist:
+        return
     try:
         from . import store
 
@@ -427,7 +431,8 @@ def _builds_on(ch: dict, pc: dict, dep_by_name: dict, refnum: dict) -> str:
 
 
 def synthesize_path(query: str, meta: dict, per_concept: list[dict],
-                    chunks_count: int | None = None) -> str | None:
+                    chunks_count: int | None = None,
+                    persist: bool = True) -> str | None:
     """LLM call #2: synthesize a dependency-ordered reading path from the
     per-concept retrieved references, citing them and skipping known concepts."""
     system = _load_prompt(SYNTH_PROMPT_PATH, SYNTH_FALLBACK)
@@ -461,17 +466,19 @@ def synthesize_path(query: str, meta: dict, per_concept: list[dict],
         "pipeline": "learning_path",
     }
     t0 = time.time()
-    try:
-        messages = [{"role": "system", "content": system},
-                    {"role": "user", "content": user}]
-        plan = ""
-        # reasoning models spend part of the budget on hidden thinking tokens:
-        # retry with a larger cap when the reply is empty or cut off
-        # (finish_reason == "length") mid-sentence
-        for budget in (16000, 32000):
+    plan = ""
+    usage = None
+    messages = [{"role": "system", "content": system},
+                {"role": "user", "content": user}]
+    # reasoning models spend part of the budget on hidden thinking tokens:
+    # retry with a larger cap when the reply is empty or cut off
+    # (finish_reason == "length") mid-sentence
+    for budget in (16000, 32000):
+        try:
             resp = _chat(messages, max_tokens=budget, temperature=0.2)
             choice = resp.choices[0]
             content = (choice.message.content or "").strip()
+            usage = resp.usage.model_dump() if resp.usage else usage
             if not content:
                 continue
             if choice.finish_reason != "length":
@@ -479,12 +486,14 @@ def synthesize_path(query: str, meta: dict, per_concept: list[dict],
                 break
             if not plan or len(content) > len(plan):
                 plan = content
-        entry.update(ok=True, latency_ms=round((time.time() - t0) * 1000),
-                     plan=plan, usage=resp.usage.model_dump() if resp.usage else None)
-        _log(entry)
-        return plan or None
-    except Exception as exc:
-        entry.update(ok=False, latency_ms=round((time.time() - t0) * 1000),
-                     error=f"{type(exc).__name__}: {exc}"[:300])
-        _log(entry)
-        return None
+        except Exception:
+            # keep a usable (possibly truncated) plan from an earlier attempt
+            if plan:
+                break
+            raise
+    entry.update(ok=bool(plan), latency_ms=round((time.time() - t0) * 1000),
+                 plan=plan, usage=usage)
+    if not plan:
+        entry["error"] = "no usable plan returned"
+    _log(entry, persist=persist)
+    return plan or None

@@ -21,14 +21,16 @@ Local webapp: semantic chapter-level search over a Google-Drive-synced book libr
   Never hardcode user-specific paths anywhere; keep the repo publishable.
 - `app/extractor.py` — PDF (PyMuPDF TOC, page-window fallback) and EPUB (heading
   splits) into chapter-level chunks with page ranges.
-- `app/store.py` — SQLite (`books`, `chunks`, `meta`, `plans`, `searches`) +
-  `vectors.npz` derived cache. Search results cache by (normalized query, k,
-  chunk count); plans reuse by (query, model, chunk count) — keep both guards
-  intact (index-size invalidation).
+- `app/store.py` — SQLite (`books`, `chunks`, `meta`, `plans`, `searches`,
+  `queue`, FTS5 `chunks_fts`) + `vectors.npz` derived cache. Search results
+  cache by (normalized query, k, chunk count); plans reuse by (query, model,
+  chunk count) — keep both guards intact (index-size invalidation); the npz
+  additionally guards on max chunk id.
 - `app/ingest.py` — disk scan (skips hidden dirs; `.rag` is never ingested), diffing,
   background ingest thread, embedding via fastembed (`BAAI/bge-small-en-v1.5`, pinned).
-  Parallel pipeline: `ingest.workers` extraction *processes* (GIL-proof) feed the
-  owner thread, which alone embeds and commits (SQLite stays single-writer).
+  Parallel pipeline: `ingest.workers` extraction *processes* (GIL-proof) feed a
+  bounded result queue drained by `ingest.embed_workers` embedder *threads*, each
+  committing in its own short WAL transaction (WAL serializes the writers).
 - `app/search.py` — numpy cosine search, chapter aggregation, title keyword boost,
   per-book grouping (flat `results` plus `groups`; both the UI and the LLM plan
   use the grouped view).

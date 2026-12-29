@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import subprocess
+import time
 from pathlib import Path
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request
@@ -56,10 +58,23 @@ async def host_guard(request: Request, call_next):
     otherwise bypass CORS reading restrictions entirely."""
     if ALLOW_REMOTE:
         return await call_next(request)
-    host = request.headers.get("host", "").split(":")[0].lower().strip("[]")
+    # parse host without mangling IPv6 literals like [::1]:8181
+    h = request.headers.get("host", "").lower().strip()
+    if h.startswith("["):
+        host = h.split("]")[0].lstrip("[")
+    else:
+        host = h.rsplit(":", 1)[0] if ":" in h else h
     if host not in LOOPBACK_HOSTS:
         return JSONResponse({"detail": "forbidden host"}, status_code=403)
     return await call_next(request)
+
+
+def _as_int(val, default: int = 0) -> int:
+    """int() on user-supplied bodies must not 500 on malformed input."""
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return default
 
 
 def require_token(x_book_finder_token: str | None = Header(None)) -> None:
@@ -227,16 +242,33 @@ MERMAID_SNIPPET = """
 """
 
 
+_SAFE_HREF = re.compile(r"^(#|/|https?:|mailto:)", re.I)
+
+
+def _sanitize_html(html: str) -> str:
+    """Neutralise dangerous URL schemes (javascript:, data:, …) in rendered
+    markdown. Model output can contain [x](javascript:…) which python-markdown
+    turns into a live link; everything else is left untouched."""
+    def fix(m):
+        attr, val = m.group(1), m.group(2)
+        v = re.sub(r"[\s\x00-\x1f]+", "", val)  # strip control/space tricks
+        if not _SAFE_HREF.match(v):
+            return f'{attr}="#"'
+        return m.group(0)
+
+    return re.sub(r'(href|src)\s*=\s*"([^"]*)"', fix, html)
+
+
 def _md_html(text: str) -> str:
     """Render a model-generated Markdown plan for display (same renderer as
-    the docs pages). Raw HTML in the model output is escaped first, so a plan
-    can never inject markup — only Markdown formatting survives."""
+    the docs pages). Raw HTML in the model output is escaped first and link
+    schemes are sanitised, so a plan cannot inject markup or script URLs."""
     import html as _html
     import markdown
 
-    return markdown.markdown(
+    return _sanitize_html(markdown.markdown(
         _html.escape(text or "", quote=False),
-        extensions=["tables", "fenced_code"])
+        extensions=["tables", "fenced_code"]))
 
 
 def _merge_refs_into_groups(out: dict, refs: list[dict]) -> None:
@@ -324,9 +356,25 @@ def docs_named(name: str):
     return _render_doc(name if name.endswith(".md") else f"{name}.md")
 
 
+_DIFF_CACHE: dict = {"ts": 0.0, "val": None}
+
+
+def _diff_cached(ttl: float = 2.0) -> dict:
+    """compute_diff() is a full library scan; the UI polls /api/status every
+    ~800ms during ingestion, so cache it briefly to avoid competing with the
+    extraction workers for I/O on every poll."""
+    now = time.time()
+    if _DIFF_CACHE["val"] is not None and now - _DIFF_CACHE["ts"] < ttl:
+        return _DIFF_CACHE["val"]
+    val = (compute_diff() if BOOKS_DIR.exists()
+           else {"new": [], "changed": [], "missing": [], "moved": []})
+    _DIFF_CACHE.update(ts=now, val=val)
+    return val
+
+
 @app.get("/api/status")
 def status():
-    diff = compute_diff() if BOOKS_DIR.exists() else {"new": [], "changed": [], "missing": [], "moved": []}
+    diff = _diff_cached()
     llm = llm_available()
     return {
         "books_dir": str(BOOKS_DIR),
@@ -356,9 +404,19 @@ def start_ingest(full: bool = Query(False)):
 def ingest_status():
     status = dict(JOB.status)
     detail = []
+    now = time.time()
     try:
         for pf in (RAG_DIR / "progress").glob("*.json"):
             try:
+                # a live worker rewrites its file every ~25 pages; a file that
+                # has gone stale belongs to a killed worker — drop it so the
+                # UI doesn't show phantom "extracting" rows forever
+                if now - pf.stat().st_mtime > 120:
+                    try:
+                        pf.unlink()
+                    except OSError:
+                        pass
+                    continue
                 d = json.loads(pf.read_text())
                 d["pct"] = round(100 * d["pages_done"] / d["pages_total"]) if d.get("pages_total") else None
                 detail.append(d)
@@ -427,8 +485,10 @@ def run_search(q: str, k: int, llm: bool, refresh: bool,
     refs: list[dict] = []
     if llm and out.get("groups"):
         # repeat query on an unchanged index: reuse the stored plan instead of
-        # re-running the (multi-call) planning pipeline; refresh=1 bypasses it
-        cached_plan = None if refresh else store.find_plan(qn, LLM_MODEL, chunks_now)
+        # re-running the (multi-call) planning pipeline; refresh=1 and
+        # scope filters bypass it (the plan cache key carries no scope)
+        cached_plan = (None if (refresh or filters)
+                       else store.find_plan(qn, LLM_MODEL, chunks_now))
         if cached_plan:
             out["reading_plan"] = cached_plan["plan"]
             out["plan_cached"] = True
@@ -700,7 +760,10 @@ def history_remove(payload: dict = Body(...)):
     kind = payload.get("kind")
     if kind not in ("search", "plan") or payload.get("id") is None:
         raise HTTPException(400, "provide kind ('search' or 'plan') and id")
-    if not store.delete_history_row(kind, int(payload["id"])):
+    rid = _as_int(payload.get("id"), -1)
+    if rid < 0:
+        raise HTTPException(400, "id must be an integer")
+    if not store.delete_history_row(kind, rid):
         raise HTTPException(404, "row not found")
     return {"removed": True, "kind": kind}
 
@@ -719,10 +782,12 @@ def history_topic_remove(payload: dict = Body(...)):
     topic_out: list[str] | None
     if kind == "search" and payload.get("query"):
         topic_out = store.remove_search_topic_by_key(
-            store.normalize_query(str(payload["query"])), int(payload.get("k", 12)), topic)
+            store.normalize_query(str(payload["query"])),
+            _as_int(payload.get("k", 12), 12), topic)
     elif kind in ("search", "plan") and payload.get("id") is not None:
         topic_out = store.remove_row_topic(
-            "searches" if kind == "search" else "plans", int(payload["id"]), topic)
+            "searches" if kind == "search" else "plans",
+            _as_int(payload.get("id"), -1), topic)
     else:
         raise HTTPException(400, "provide (everywhere), (kind+query), or (kind+id)")
     if topic_out is None:
@@ -788,7 +853,10 @@ def queue_prio(payload: dict = Body(...)):
     rel = str(payload.get("rel_path", ""))
     if not rel:
         raise HTTPException(400, "rel_path is required")
-    priority = int(payload.get("priority", 1))
+    full = (BOOKS_DIR / rel).resolve()
+    if BOOKS_DIR not in full.parents or not full.exists():
+        raise HTTPException(400, "rel_path must be an existing file in the library")
+    priority = _as_int(payload.get("priority", 1), 1)
     store.prio_book(rel, max(1, priority))
     return {"queued": rel, "priority": max(1, priority)}
 

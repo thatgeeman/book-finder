@@ -180,7 +180,10 @@ def save_updates(updates: dict) -> dict:
     config.PORT = int(config._CFG["port"])
     config.ALLOW_REMOTE = bool(config._CFG["allow_remote"])
     config.LLM_BASE_URL = config._CFG["llm"]["base_url"]
-    config.LLM_API_KEY = config._CFG["llm"]["api_key"]
+    # mirror config.py's startup fallback so a settings save does not silently
+    # drop an OPENAI_API_KEY-provided key
+    config.LLM_API_KEY = (config._CFG["llm"]["api_key"]
+                          or os.environ.get("OPENAI_API_KEY", ""))
     config.LLM_MODEL = config._CFG["llm"]["model"]
     config.INGEST_WORKERS = max(1, int(config._CFG["ingest"]["workers"]))
     config.INGEST_EMBED_WORKERS = max(1, int(config._CFG["ingest"].get("embed_workers", 2)))

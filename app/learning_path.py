@@ -165,7 +165,9 @@ def _build(query: str, k_per_concept: int | None, max_concepts: int,
     refs = _assign_refs(per_concept)
 
     _set_stage(token, "synthesizing reading path")
-    plan = llm.synthesize_path(query, meta, per_concept, chunks_count=chunks_count)
+    # scope-filtered runs must not write into the unscoped plan cache
+    plan = llm.synthesize_path(query, meta, per_concept, chunks_count=chunks_count,
+                               persist=not filters)
     return {"plan": plan, "meta": meta, "per_concept": per_concept, "refs": refs}
 
 
@@ -236,11 +238,13 @@ def _enhance(query: str, results: dict, chunks_count: int | None,
 
     import numpy as np
 
-    from .ingest import embed_query, embed_texts
+    from .ingest import embed_query
 
     _set_stage(token, "matching stored chapters to concepts")
     concept_vecs = np.stack([embed_query(c["concept"]) for c in concepts])
-    snip_vecs = embed_texts([p["snippet"] for p in pool])
+    # embed via the query-path model (its own session, LRU-cached) so we never
+    # share the ingest embedders' non-thread-safe sessions
+    snip_vecs = np.stack([embed_query(p["snippet"] or " ") for p in pool])
 
     per_concept = []
     used: set = set()

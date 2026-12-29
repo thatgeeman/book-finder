@@ -109,6 +109,23 @@ def main():
     print("6. .rag exclusion")
     check("rag dir not scanned", all(not f.startswith(".rag") for f in scan_files()))
 
+    print("7. re-ingest + search after id churn (rowid/row-index regression)")
+    import fitz
+    probe = Path(books_dir) / "zz_regression_probe.pdf"
+    body = ("zzqwyblor flux capacitor regression token. " * 20)
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_textbox(fitz.Rect(72, 72, 540, 720), body, fontsize=10)
+    doc.save(str(probe))
+    doc.close()
+    JOB.start(full=False)
+    st = wait_for_job()
+    check("re-ingest ok", st["state"] == "done" and st["failed"] == 0)
+    res = search("zzqwyblor", k=5)
+    hit = any("zz_regression_probe" in (r.get("rel_path") or "") for r in res["results"])
+    check("new book searchable after id churn", hit,
+          f"top={res['results'][0]['book_title'] if res['results'] else 'none'}")
+
     print()
     if FAILURES:
         print(f"FAILED: {len(FAILURES)} checks: {FAILURES}")
