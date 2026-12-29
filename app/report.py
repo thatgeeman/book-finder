@@ -78,7 +78,7 @@ def build_report_pdf(data: dict) -> bytes:
         (f"  (entry: {data.get('entry_ts') or ''})" if data.get("entry_ts") else ""),
     ]
     if data.get("question"):
-        meta.append(f"Question: {_trunc(data['question'])}")
+        meta.append(f"Topic: {_trunc(data['question'], 50)}")
     meta.append(f"Library: {data.get('library_root') or 'n/a'}")
     for line in meta:
         pdf.cell(0, 4.6, line, new_x="LMARGIN", new_y="NEXT")

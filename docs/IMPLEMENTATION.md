@@ -273,7 +273,7 @@ references **grouped by book** with numbers, page ranges and file paths.
 It accepts the same parameters as `/api/search` (live export, honoring
 scope filters), or `kind=search|plan&rid=<id>` to export a stored history
 entry — plan entries export with their stored plan and reference numbers.
-The user's question is included, truncated to 100 characters. The search UI
+The user's question is included as "Topic", truncated to 50 characters. The search UI
 has an "⬇ PDF" button and every history card a "pdf" link.
 
 ### Reading plans (optional)
