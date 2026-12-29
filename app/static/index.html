@@ -152,7 +152,8 @@
   <div class="opts">
     <label><input type="checkbox" id="llm"> AI reading plan <span id="llmstate"></span></label>
     <a href="#" id="scopeToggle" style="margin-left:12px">scope ⌄</a>
-    <button id="pdfbtn" type="button" title="export a PDF report">⬇ PDF</button>
+    <button id="pdfbtn" type="button" title="export a PDF report"
+            style="display:none">⬇ PDF</button>
   </div>
   <div class="scope" id="scope" style="display:none">
     <label>year <input id="yf" type="number" placeholder="from" min="1900" max="2100"> – <input id="yt" type="number" placeholder="to" min="1900" max="2100"></label>
@@ -269,6 +270,8 @@ async function removeSearchTag(t){
 
 function render(data, q){
   const el = $("results");
+  $("pdfbtn").style.display =
+    (data.results.length || data.reading_plan) ? "" : "none";
   if (data.reading_plan){
     $("plan").style.display = "block";
     let conceptsHtml = "";
@@ -368,6 +371,7 @@ async function doSearch(){
   all.set("q", q);
   history.replaceState(null, "", "?" + all.toString());
   $("go").disabled = true;
+  $("pdfbtn").style.display = "none";  // reappears once results render
   $("meta").textContent = "searching…";
   if ($("llm").checked) startProg();
   try{
