@@ -53,8 +53,9 @@ class _Report(FPDF):
 def build_report_pdf(data: dict) -> bytes:
     now = datetime.now(timezone.utc)
     is_plan = bool(data.get("plan_md"))
-    footer = (f"book-finder · commit {data.get('commit') or 'n/a'} · "
-              f"{data.get('repo_url') or ''} · generated {now:%Y-%m-%d %H:%M} UTC")
+    footer = (f"{data.get('repo_url') or 'n/a'} · commit "
+              f"{data.get('commit') or 'n/a'} · model "
+              f"{data.get('model_label') or 'n/a'}")
 
     pdf = _Report(footer)
     pdf.add_font("DejaVu", "", str(FONT_DIR / "DejaVuSans.ttf"))
@@ -70,9 +71,6 @@ def build_report_pdf(data: dict) -> bytes:
     meta = [
         f"Generated: {now:%Y-%m-%d %H:%M:%S} UTC" +
         (f"  (entry: {data.get('entry_ts') or ''})" if data.get("entry_ts") else ""),
-        f"Repository: {data.get('repo_url') or 'n/a'}",
-        f"Commit: {data.get('commit') or 'n/a'}",
-        f"Model: {data.get('model_label') or 'n/a'}",
         f"Library: {data.get('library_root') or 'n/a'}",
     ]
     for line in meta:
