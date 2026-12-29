@@ -503,7 +503,13 @@ $("resync").onclick = async () => {
   poll();
 };
 $("rebuild").onclick = async () => {
-  if (!confirm("Re-index the entire library from scratch? This re-reads every book.")) return;
+  const ok = confirm(
+    "Full rebuild re-reads and re-embeds every book from scratch and " +
+    "replaces the current index.\n\n" +
+    "• your book files are not modified (the library is opened read-only)\n" +
+    "• takes as long as the first index (hours on a large library)\n" +
+    "• you can stop at any time; committed books stay indexed");
+  if (!ok) return;
   await post("/api/ingest?full=1");
   poll();
 };
