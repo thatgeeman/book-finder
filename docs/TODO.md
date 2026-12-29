@@ -61,6 +61,12 @@ to **Done** as they land; keep this file current with the code.
 
 ## Done
 
+- [x] PDF report export (`/api/report/pdf`, fpdf2 + vendored DejaVu
+      fonts): title, repo link, commit hash, model, timestamp, library
+      root, concept path, learning path, references grouped by book with
+      numbers/pages/paths; exports from live queries (scope-aware) and
+      from history entries (`kind=search|plan&rid`); "⬇ PDF" button on the
+      search page and "pdf" links on history cards
 - [x] Numbered, linkable plan citations: continuous [n] across retrieved
       references; plan HTML renders [n] as anchors; the same numbers badge
       the result cards below (with "via <concept>" tags); cached plans

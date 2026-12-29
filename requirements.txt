@@ -10,4 +10,5 @@ openai>=1.40  # reading plans via any OpenAI-compatible endpoint
 pyyaml>=6.0
 ruamel.yaml>=0.18  # comment-preserving config.yaml writes from the settings UI
 markdown>=3.5  # renders docs/IMPLEMENTATION.md at /docs
+fpdf2>=2.8  # PDF report export (fonts vendored in assets/fonts)
 nltk>=3.9  # stopword lexicon for query/tag processing (regex fallback if data missing)

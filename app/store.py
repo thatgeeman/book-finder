@@ -471,6 +471,39 @@ def remove_topic_everywhere(topic: str) -> int:
     return changed
 
 
+def get_search_row(row_id: int) -> dict | None:
+    """One stored search-history row (results/topics parsed), for exports."""
+    with connect() as conn:
+        r = conn.execute("SELECT * FROM searches WHERE id=?", (row_id,)).fetchone()
+    if not r:
+        return None
+    d = dict(r)
+    for key in ("results", "topics"):
+        try:
+            d[key] = json.loads(d[key]) if d.get(key) else ({} if key == "results" else [])
+        except ValueError:
+            d[key] = {} if key == "results" else []
+    return d
+
+
+def get_plan_row(row_id: int) -> dict | None:
+    """One stored plan-history row (plan_meta/topics parsed), for exports."""
+    with connect() as conn:
+        r = conn.execute("SELECT * FROM plans WHERE id=?", (row_id,)).fetchone()
+    if not r:
+        return None
+    d = dict(r)
+    try:
+        d["plan_meta"] = json.loads(d["plan_meta"]) if d.get("plan_meta") else None
+    except ValueError:
+        d["plan_meta"] = None
+    try:
+        d["topics"] = json.loads(d["topics"]) if d.get("topics") else []
+    except ValueError:
+        d["topics"] = []
+    return d
+
+
 def delete_history_row(kind: str, row_id: int) -> bool:
     """Delete one stored history row (kind: 'search' or 'plan'). Returns True
     when a row was deleted."""

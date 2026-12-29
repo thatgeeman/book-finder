@@ -263,6 +263,19 @@ scope). The UI exposes them as a collapsible "scope" panel, deep-linkable
 through the query string; result cards and book groups show badges like
 `2024 · book · code-heavy`.
 
+### PDF reports
+
+`GET /api/report/pdf` renders a complete, self-contained report
+(`app/report.py`, fpdf2 with vendored DejaVu fonts): title, provenance
+(repo link, commit hash, model used, generation timestamp, library root),
+the concept path, skipped known topics, the learning path, and the
+references **grouped by book** with numbers, page ranges and file paths.
+It accepts the same parameters as `/api/search` (live export, honoring
+scope filters), or `kind=search|plan&rid=<id>` to export a stored history
+entry — plan entries export with their stored plan and reference numbers.
+The user's question is deliberately not part of the report. The search UI
+has an "⬇ PDF" button and every history card a "pdf" link.
+
 ### Reading plans (optional)
 
 Search results and plans are persisted (tables `searches` and `plans`,
@@ -353,6 +366,7 @@ without the LLM. To use Ollama, set `base_url` to
 | `/` | GET | Single-page UI (vanilla JS, no build step) |
 | `/docs` | GET | This document, rendered |
 | `/api/search?q=…&k=12&llm=1` | GET | Chapter-level search |
+| `/api/report/pdf` | GET | PDF report export (live query or `kind=search|plan&rid=id` from history) |
 | `/api/plan_status` | GET | Live agentic-plan progress (stage + elapsed) |
 | `/api/history/remove` | POST | Delete one stored history item by id |
 | `/api/status` | GET | Index stats, pending diff, ingestion state, LLM availability |

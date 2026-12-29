@@ -7,7 +7,8 @@ import subprocess
 from pathlib import Path
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
+                               Response)
 from fastapi.staticfiles import StaticFiles
 
 from . import store
@@ -378,20 +379,10 @@ def stop_ingest():
     return {"stopping": True}
 
 
-@app.get("/api/search")
-def api_search(q: str = Query(..., min_length=1), k: int = Query(12, ge=1, le=50),
-               llm: bool = Query(False), refresh: bool = Query(False),
-               year_from: int | None = Query(None, ge=1900, le=2100),
-               year_to: int | None = Query(None, ge=1900, le=2100),
-               types: str = Query(""), themes: str = Query(""),
-               code: str = Query("")):
-    from .config import LLM_MODEL
-
-    qn = store.normalize_query(q)
-    chunks_now = store.chunk_count()
-
-    # scope filters (year range / doc types / themes / code band). The search
-    # cache is keyed without them, so filtered queries bypass it entirely.
+def _build_filters(year_from, year_to, types, themes, code) -> dict | None:
+    """Scope filters (year range / doc types / themes / code band) from raw
+    query params. The search cache is keyed without them, so filtered queries
+    bypass it entirely."""
     filters: dict = {}
     if year_from is not None:
         filters["year_from"] = year_from
@@ -403,7 +394,15 @@ def api_search(q: str = Query(..., min_length=1), k: int = Query(12, ge=1, le=50
         filters["themes"] = [t.strip() for t in themes.split(",") if t.strip()]
     if code in ("heavy", "light"):
         filters["code"] = code
-    filters = filters or None
+    return filters or None
+
+
+def run_search(q: str, k: int, llm: bool, refresh: bool,
+               filters: dict | None) -> dict:
+    from .config import LLM_MODEL
+
+    qn = store.normalize_query(q)
+    chunks_now = store.chunk_count()
 
     # refresh=1 bypasses the stored result (and refreshes it); otherwise the
     # cache is used only when the index size is unchanged since the query ran
@@ -425,11 +424,11 @@ def api_search(q: str = Query(..., min_length=1), k: int = Query(12, ge=1, le=50
             store.upsert_search(q, k, out["ms"], chunks_now, out, topics=out["topics"])
         out["cached"] = False
 
+    refs: list[dict] = []
     if llm and out.get("groups"):
         # repeat query on an unchanged index: reuse the stored plan instead of
         # re-running the (multi-call) planning pipeline; refresh=1 bypasses it
         cached_plan = None if refresh else store.find_plan(qn, LLM_MODEL, chunks_now)
-        refs: list[dict] = []
         if cached_plan:
             out["reading_plan"] = cached_plan["plan"]
             out["plan_cached"] = True
@@ -460,7 +459,130 @@ def api_search(q: str = Query(..., min_length=1), k: int = Query(12, ge=1, le=50
         if out.get("reading_plan"):
             out["reading_plan_html"] = _linkify_refs(
                 _md_html(out["reading_plan"]), refs)
+    out["plan_refs"] = refs
     return out
+
+
+@app.get("/api/search")
+def api_search(q: str = Query(..., min_length=1), k: int = Query(12, ge=1, le=50),
+               llm: bool = Query(False), refresh: bool = Query(False),
+               year_from: int | None = Query(None, ge=1900, le=2100),
+               year_to: int | None = Query(None, ge=1900, le=2100),
+               types: str = Query(""), themes: str = Query(""),
+               code: str = Query("")):
+    return run_search(q, k, llm, refresh,
+                      _build_filters(year_from, year_to, types, themes, code))
+
+
+def _git_commit() -> str | None:
+    try:
+        out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=PROJECT_ROOT,
+                             capture_output=True, text=True, timeout=2)
+        if out.returncode == 0:
+            return out.stdout.strip()
+    except Exception:
+        pass
+    return None
+
+
+def _refs_from_groups(groups: list[dict] | None) -> list[dict]:
+    """Number every chapter of the grouped results — used for search-only
+    reports (and history rows) that have no stored agentic refs."""
+    refs: list[dict] = []
+    n = 0
+    for g in groups or []:
+        for c in g.get("chapters", []):
+            n += 1
+            refs.append({
+                "n": c.get("ref_n") or n, "concept": c.get("via"),
+                "book_id": g.get("book_id"), "book_title": g.get("book_title"),
+                "authors": g.get("authors"), "format": g.get("format"),
+                "rel_path": g.get("rel_path"), "chapter": c.get("chapter"),
+                "page_start": c.get("page_start"), "page_end": c.get("page_end"),
+                "score": c.get("score"),
+            })
+    return refs
+
+
+def _report_from_out(out: dict, llm: bool) -> dict:
+    from .config import LLM_MODEL, REPO_URL
+
+    return {
+        "plan_md": out.get("reading_plan"),
+        "concepts": out.get("plan_concepts"),
+        "already_known": out.get("plan_already_known"),
+        "refs": out.get("plan_refs") or _refs_from_groups(out.get("groups")),
+        "model_label": (f"{LLM_MODEL} (agentic learning path)"
+                        if llm and llm_available() else "retrieval only (no LLM)"),
+        "library_root": str(BOOKS_DIR),
+        "commit": _git_commit(),
+        "repo_url": REPO_URL,
+    }
+
+
+def _report_from_history(kind: str, rid: int) -> dict | None:
+    from .config import REPO_URL
+
+    common = {
+        "library_root": str(BOOKS_DIR),
+        "commit": _git_commit(),
+        "repo_url": REPO_URL,
+    }
+    if kind == "plan":
+        row = store.get_plan_row(rid)
+        if not row:
+            return None
+        meta = row.get("plan_meta") or {}
+        return {
+            "plan_md": row.get("plan"),
+            "concepts": meta.get("concepts"),
+            "already_known": meta.get("already_known"),
+            "refs": meta.get("refs") or [],
+            "model_label": row.get("model") or "n/a",
+            "entry_ts": row.get("ts"),
+            **common,
+        }
+    row = store.get_search_row(rid)
+    if not row:
+        return None
+    out = row.get("results") or {}
+    return {
+        "plan_md": out.get("reading_plan"),
+        "concepts": out.get("plan_concepts"),
+        "already_known": out.get("plan_already_known"),
+        "refs": out.get("plan_refs") or _refs_from_groups(out.get("groups")),
+        "model_label": "search history (no plan stored)",
+        "entry_ts": row.get("ts"),
+        **common,
+    }
+
+
+@app.get("/api/report/pdf")
+def report_pdf(q: str = Query(""), k: int = Query(12, ge=1, le=50),
+               llm: bool = Query(False), refresh: bool = Query(False),
+               year_from: int | None = Query(None, ge=1900, le=2100),
+               year_to: int | None = Query(None, ge=1900, le=2100),
+               types: str = Query(""), themes: str = Query(""),
+               code: str = Query(""),
+               kind: str = Query(""), rid: int = Query(-1, ge=0)):
+    """Export a complete PDF report: provenance (repo, commit, model, time),
+    the learning path, and references grouped by book with file paths. From a
+    live query, or from a stored history entry (kind=search|plan&rid=id)."""
+    from .report import build_report_pdf
+
+    if kind in ("search", "plan") and rid > 0:
+        data = _report_from_history(kind, rid)
+    else:
+        if not q.strip():
+            raise HTTPException(400, "q is required (or kind + rid)")
+        data = _report_from_out(
+            run_search(q, k, llm, refresh,
+                       _build_filters(year_from, year_to, types, themes, code)), llm)
+    if data is None:
+        raise HTTPException(404, "no such history entry")
+    return Response(content=bytes(build_report_pdf(data)), media_type="application/pdf",
+                    headers={"Content-Disposition":
+                             'attachment; filename="book-finder-report.pdf"'})
 
 
 @app.post("/api/reveal", dependencies=[Depends(require_token)])
@@ -486,14 +608,7 @@ def diagnostics():
             packages[pkg] = im.version(pkg)
         except im.PackageNotFoundError:
             pass
-    commit = None
-    try:
-        out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=PROJECT_ROOT,
-                             capture_output=True, text=True, timeout=2)
-        if out.returncode == 0:
-            commit = out.stdout.strip()
-    except Exception:
-        pass
+    commit = _git_commit()
     llm = llm_available()
     ingestion = dict(JOB.status)
     ingestion["errors"] = ingestion["errors"][-3:]  # tail only

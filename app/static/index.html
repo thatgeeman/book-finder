@@ -86,6 +86,9 @@
   a.reflink { color: var(--accent2); text-decoration: none; font-weight: 600; }
   a.reflink:hover { text-decoration: underline; }
   .card.flash { background: rgba(76, 195, 138, .12); border-color: var(--accent2); }
+  .pdfbtn { background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+            border-radius: 6px; padding: 3px 10px; cursor: pointer; margin-left: 10px; }
+  .pdfbtn:hover { border-color: var(--accent); }
   .gmeta { color: var(--dim); font-size: 12px; }
   .gpath { color: var(--dim); font-size: 11px; margin-left: auto; max-width: 260px;
            overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -149,6 +152,7 @@
   <div class="opts">
     <label><input type="checkbox" id="llm"> AI reading plan <span id="llmstate"></span></label>
     <a href="#" id="scopeToggle" style="margin-left:12px">scope ⌄</a>
+    <button id="pdfbtn" type="button" title="export a PDF report">⬇ PDF</button>
   </div>
   <div class="scope" id="scope" style="display:none">
     <label>year <input id="yf" type="number" placeholder="from" min="1900" max="2100"> – <input id="yt" type="number" placeholder="to" min="1900" max="2100"></label>
@@ -429,6 +433,14 @@ $("scopeToggle").onclick = e => {
   e.preventDefault();
   const sc = $("scope");
   sc.style.display = sc.style.display === "none" ? "flex" : "none";
+};
+$("pdfbtn").onclick = () => {
+  const q = $("q").value.trim();
+  if (!q){ toast("enter a query first"); return; }
+  const p = scopeParams();
+  p.set("q", q);
+  if ($("llm").checked) p.set("llm", "1");
+  location.href = "/api/report/pdf?" + p.toString();
 };
 $("sclear").onclick = () => {
   ["yf", "yt", "fthemes"].forEach(id => { $(id).value = ""; });
