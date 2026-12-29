@@ -172,6 +172,7 @@ function topicChips(topics, payload){
   }).join(" ");
 }
 function searchCard(s){
+  const hasAi = !!(s.enhanced || s.has_plan);
   const groups = (s.results && s.results.groups) || [];
   const rows = groups.map(g => {
     const chans = g.chapters.map(c => {
@@ -184,14 +185,16 @@ function searchCard(s){
     <span class="xdel" title="delete this item" onclick='removeItem("search", ${s.id}, event)'>×</span>
     <a class="pdfx" title="export PDF report"
        href="/api/report/pdf?kind=search&rid=${s.id}">pdf</a>
-    ${s.enhanced ? `<a class="pdfx" title="this search was enhanced with AI — view it in the AI plans tab"
+    ${hasAi ? `<a class="pdfx" title="an AI plan exists for this query — view it in the AI plans tab"
        href="#" onclick='setTab("plans"); return false;'>AI plans →</a>` : ""}
-    <label class="enh${llmOk && !s.enhanced ? "" : " off"}"
+    <label class="enh${llmOk && !hasAi ? "" : " off"}"
            title="${llmOk ? (s.enhanced
              ? "enhanced with an AI plan — open the AI plans tab to read it"
+             : hasAi
+             ? "an AI plan exists for this query — open the AI plans tab to read it"
              : "generate an AI reading plan from this stored search; it will move to the AI plans tab")
              : "configure an LLM in settings to enable"}">
-      <input type="checkbox" ${s.enhanced ? "checked" : ""} ${llmOk && !s.enhanced ? "" : "disabled"}
+      <input type="checkbox" ${hasAi ? "checked" : ""} ${llmOk && !hasAi ? "" : "disabled"}
              onchange='enhanceSearch(${s.id}, this)'> AI</label>
     <div class="q">${esc(s.query)}</div>
     <div class="meta">${fmtTs(s.ts)} · k=${s.k} · ${s.chunks_searched.toLocaleString()} chunks · ${s.ms} ms <span class="cached">· stored</span></div>

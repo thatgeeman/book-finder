@@ -533,7 +533,11 @@ def list_searches(page: int = 0, per_page: int = 5, tag: str = "") -> dict:
         total = conn.execute(f"SELECT COUNT(*) c FROM searches {where}", args).fetchone()["c"]
         rows = conn.execute(
             f"""SELECT id, ts, query, k, ms, chunks_searched, results, topics,
-                       COALESCE(enhanced, 0) AS enhanced
+                       COALESCE(enhanced, 0) AS enhanced,
+                       EXISTS(SELECT 1 FROM plans p
+                              WHERE p.ok=1 AND p.plan IS NOT NULL AND p.plan != ''
+                                AND lower(trim(p.query)) = lower(trim(searches.query))
+                       ) AS has_plan
                 FROM searches {where} ORDER BY ts DESC LIMIT ? OFFSET ?""",
             args + [per_page, page * per_page],
         ).fetchall()
