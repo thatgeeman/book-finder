@@ -667,6 +667,30 @@ def plan_status():
     return get_status()
 
 
+@app.post("/api/history/enhance", dependencies=[Depends(require_token)])
+def history_enhance(payload: dict = Body(...)):
+    """Enhance a stored plain search with an AI plan, reusing its stored
+    retrieval (no rephrasing, no re-querying). The plan lands in the AI plans
+    history; the search row is flagged enhanced."""
+    if not llm_available():
+        raise HTTPException(400, "no LLM configured")
+    try:
+        sid = int(payload.get("id", 0))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "id is required")
+    row = store.get_search_row(sid)
+    if not row:
+        raise HTTPException(404, "no such history entry")
+    from .learning_path import enhance_from_results
+
+    result = enhance_from_results(row["query"], row.get("results") or {},
+                                  chunks_count=row.get("chunks_searched"))
+    if not result.get("plan"):
+        raise HTTPException(502, "enhancement failed (model returned no plan)")
+    store.mark_search_enhanced(sid)
+    return {"ok": True, "enhanced": sid, "plan_ms": result.get("plan_ms")}
+
+
 @app.post("/api/history/remove", dependencies=[Depends(require_token)])
 def history_remove(payload: dict = Body(...)):
     """Delete one stored history item by id (kind: 'search' or 'plan')."""

@@ -117,6 +117,9 @@ def init_db():
             cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
             if "topics" not in cols:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN topics TEXT")
+        s_cols = {r["name"] for r in conn.execute("PRAGMA table_info(searches)").fetchall()}
+        if "enhanced" not in s_cols:
+            conn.execute("ALTER TABLE searches ADD COLUMN enhanced INTEGER DEFAULT 0")
         # one-time FTS backfill: triggers only cover writes made after they
         # existed, so databases created before the index need a rebuild
         row = conn.execute("SELECT value FROM meta WHERE key='fts_built'").fetchone()
@@ -515,6 +518,12 @@ def delete_history_row(kind: str, row_id: int) -> bool:
     return cur.rowcount > 0
 
 
+def mark_search_enhanced(row_id: int) -> None:
+    """Flag a stored search as AI-enhanced (its plan now lives in `plans`)."""
+    with connect() as conn:
+        conn.execute("UPDATE searches SET enhanced=1 WHERE id=?", (row_id,))
+
+
 def list_searches(page: int = 0, per_page: int = 5, tag: str = "") -> dict:
     where, args = "WHERE 1=1", []
     if tag:
@@ -523,7 +532,8 @@ def list_searches(page: int = 0, per_page: int = 5, tag: str = "") -> dict:
     with connect() as conn:
         total = conn.execute(f"SELECT COUNT(*) c FROM searches {where}", args).fetchone()["c"]
         rows = conn.execute(
-            f"""SELECT id, ts, query, k, ms, chunks_searched, results, topics
+            f"""SELECT id, ts, query, k, ms, chunks_searched, results, topics,
+                       COALESCE(enhanced, 0) AS enhanced
                 FROM searches {where} ORDER BY ts DESC LIMIT ? OFFSET ?""",
             args + [per_page, page * per_page],
         ).fetchall()

@@ -61,6 +61,13 @@ to **Done** as they land; keep this file current with the code.
 
 ## Done
 
+- [x] Enhance stored plain searches with AI later: checkbox next to each
+      history card's pdf link (greyed out when no LLM is configured);
+      enhancement reuses the stored retrieval — no rephrasing, no
+      re-querying the index — assigning stored chapters to planned
+      concepts by embedding similarity, then synthesizing. The plan lands
+      in the AI plans history and the search row is flagged enhanced
+      (checkbox becomes checked/disabled)
 - [x] PDF report export (`/api/report/pdf`, fpdf2 + vendored DejaVu
       fonts): title, repo link, commit hash, model, timestamp, library
       root, concept path, learning path, references grouped by book with

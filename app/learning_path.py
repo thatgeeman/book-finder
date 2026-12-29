@@ -162,6 +162,14 @@ def _build(query: str, k_per_concept: int | None, max_concepts: int,
 
     # one continuous numbering across all retrieved references; the same
     # numbers are cited by the synthesizer and shown on the UI result blocks
+    refs = _assign_refs(per_concept)
+
+    _set_stage(token, "synthesizing reading path")
+    plan = llm.synthesize_path(query, meta, per_concept, chunks_count=chunks_count)
+    return {"plan": plan, "meta": meta, "per_concept": per_concept, "refs": refs}
+
+
+def _assign_refs(per_concept: list[dict]) -> list[dict]:
     refs = []
     n = 0
     for pc in per_concept:
@@ -170,13 +178,88 @@ def _build(query: str, k_per_concept: int | None, max_concepts: int,
             ch["ref_n"] = n
             refs.append({
                 "n": n, "concept": pc["concept"],
-                "book_id": ch["book_id"], "book_title": ch["book_title"],
+                "book_id": ch.get("book_id"), "book_title": ch.get("book_title"),
                 "authors": ch.get("authors"), "format": ch.get("format"),
-                "rel_path": ch.get("rel_path"), "chapter": ch["chapter"],
+                "rel_path": ch.get("rel_path"), "chapter": ch.get("chapter"),
                 "page_start": ch.get("page_start"), "page_end": ch.get("page_end"),
                 "score": ch.get("score"), "snippet": ch.get("snippet"),
             })
+    return refs
 
+
+def enhance_from_results(query: str, results: dict,
+                         chunks_count: int | None = None,
+                         k_per_concept: int = 6) -> dict:
+    """AI-enhance a stored plain search WITHOUT re-querying the index.
+
+    The concept planning is identical to the live pipeline, but instead of
+    per-concept retrieval the stored result chapters are assigned to concepts
+    by embedding similarity (concept phrase vs chapter snippet); the same
+    synthesis then runs over those references and the plan lands in the AI
+    plans history."""
+    t0 = time.time()
+    with _ACTIVE_LOCK:
+        _ACTIVE[t0] = ["planning prerequisite concepts", query]
+    try:
+        result = _enhance(query, results, chunks_count, k_per_concept, t0)
+    finally:
+        with _ACTIVE_LOCK:
+            _ACTIVE.pop(t0, None)
+    result["plan_ms"] = round((time.time() - t0) * 1000)
+    return result
+
+
+def _enhance(query: str, results: dict, chunks_count: int | None,
+             k: int, token: float) -> dict:
+    meta = llm.plan_concepts(query)
+    concepts = _topo_order(meta.get("concepts", [])[:MAX_CONCEPTS])
+
+    pool: list[dict] = []
+    seen: set = set()
+    for g in results.get("groups") or []:
+        for ch in g.get("chapters", []):
+            key = (g.get("book_id"), ch.get("chapter"))
+            if key in seen:
+                continue
+            seen.add(key)
+            pool.append({
+                "book_id": g.get("book_id"), "book_title": g.get("book_title"),
+                "authors": g.get("authors"), "format": g.get("format"),
+                "rel_path": g.get("rel_path"), "chapter": ch.get("chapter"),
+                "page_start": ch.get("page_start"), "page_end": ch.get("page_end"),
+                "score": ch.get("score"), "snippet": ch.get("snippet") or "",
+            })
+    if not pool:
+        return {"plan": None, "meta": meta, "per_concept": [], "refs": []}
+
+    import numpy as np
+
+    from .ingest import embed_query, embed_texts
+
+    _set_stage(token, "matching stored chapters to concepts")
+    concept_vecs = np.stack([embed_query(c["concept"]) for c in concepts])
+    snip_vecs = embed_texts([p["snippet"] for p in pool])
+
+    per_concept = []
+    used: set = set()
+    for ci, c in enumerate(concepts):
+        sims = snip_vecs @ concept_vecs[ci]
+        chapters = []
+        for i in np.argsort(-sims):
+            if len(chapters) >= k or sims[i] < 0.25:
+                break
+            p = pool[int(i)]
+            key = (p["book_id"], p["chapter"])
+            if key in used:
+                continue
+            used.add(key)
+            chapters.append(dict(p))
+        per_concept.append({
+            "concept": c["concept"], "why": c.get("why", ""),
+            "depends_on": c.get("depends_on", []), "chapters": chapters,
+        })
+
+    refs = _assign_refs(per_concept)
     _set_stage(token, "synthesizing reading path")
     plan = llm.synthesize_path(query, meta, per_concept, chunks_count=chunks_count)
     return {"plan": plan, "meta": meta, "per_concept": per_concept, "refs": refs}

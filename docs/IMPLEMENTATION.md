@@ -369,6 +369,7 @@ without the LLM. To use Ollama, set `base_url` to
 | `/api/report/pdf` | GET | PDF report export (live query or `kind=search|plan&rid=id` from history) |
 | `/api/plan_status` | GET | Live agentic-plan progress (stage + elapsed) |
 | `/api/history/remove` | POST | Delete one stored history item by id |
+| `/api/history/enhance` | POST | AI-enhance a stored plain search (reuses stored retrieval; plan lands in AI plans) |
 | `/api/status` | GET | Index stats, pending diff, ingestion state, LLM availability |
 | `/api/config` | GET, POST | Read effective settings; validate and persist updates to config.yaml |
 | `/api/config/test-llm` | POST | Send a real chat completion with given/saved llm settings; returns status, latency, reply, or error body |

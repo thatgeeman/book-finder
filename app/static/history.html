@@ -64,6 +64,13 @@
           text-decoration: none; border: 1px solid var(--border); border-radius: 6px;
           padding: 0 7px; }
   .pdfx:hover { border-color: var(--accent); }
+  .enh { float: right; margin-left: 10px; font-size: 12px; color: var(--accent2);
+         display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
+  .enh.off { opacity: .45; cursor: default; }
+  .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+           background: var(--panel2); border: 1px solid var(--border);
+           color: var(--text); border-radius: 8px; padding: 8px 14px;
+           font-size: 13px; z-index: 50; }
 </style>
 </head>
 <body>
@@ -104,6 +111,32 @@ async function removeItem(kind, id, ev){
   const r = await post("/api/history/remove", {kind, id});
   if (!r.ok){ alert("could not remove item"); return; }
   loadCloud(); loadList();
+}
+
+let llmOk = false;
+function toast(msg){
+  const t = document.createElement("div");
+  t.className = "toast";
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 3200);
+}
+async function enhanceSearch(id, cb){
+  if (!llmOk){ cb.checked = false; return; }
+  cb.disabled = true;
+  toast("enhancing with AI… (can take ~30s)");
+  try{
+    const r = await post("/api/history/enhance", {id});
+    if (!r.ok){
+      const d = await r.json().catch(() => ({}));
+      throw new Error(d.detail || ("HTTP " + r.status));
+    }
+    toast("enhanced — now in AI plans");
+    loadCloud(); loadList();
+  }catch(e){
+    cb.checked = false; cb.disabled = false;
+    toast("enhance failed: " + e.message);
+  }
 }
 
 async function loadCloud(){
@@ -148,6 +181,10 @@ function searchCard(s){
     <span class="xdel" title="delete this item" onclick='removeItem("search", ${s.id}, event)'>×</span>
     <a class="pdfx" title="export PDF report"
        href="/api/report/pdf?kind=search&rid=${s.id}">pdf</a>
+    <label class="enh${llmOk && !s.enhanced ? "" : " off"}"
+           title="${llmOk ? (s.enhanced ? "already enhanced with an AI plan" : "generate an AI plan from this stored search") : "configure an LLM in settings to enable"}">
+      <input type="checkbox" ${s.enhanced ? "checked" : ""} ${llmOk && !s.enhanced ? "" : "disabled"}
+             onchange='enhanceSearch(${s.id}, this)'> AI</label>
     <div class="q">${esc(s.query)}</div>
     <div class="meta">${fmtTs(s.ts)} · k=${s.k} · ${s.chunks_searched.toLocaleString()} chunks · ${s.ms} ms <span class="cached">· stored</span></div>
     <div style="margin-top:6px">${topicChips(s.topics, {kind: "search", id: s.id})}</div>
@@ -193,8 +230,10 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) { loadCloud(); loadList(); }
 });
 
-loadCloud();
-loadList();
+fetch("/api/status").then(r => r.json())
+  .then(d => { llmOk = !!(d.llm && d.llm.available); })
+  .catch(() => {})
+  .finally(() => { loadCloud(); loadList(); });
 </script>
 </body>
 </html>
