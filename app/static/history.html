@@ -147,7 +147,7 @@ function searchCard(s){
   return `<div class="card">
     <span class="xdel" title="delete this item" onclick='removeItem("search", ${s.id}, event)'>×</span>
     <a class="pdfx" title="export PDF report"
-       href="/api/report/pdf?kind=search&id=${s.id}">pdf</a>
+       href="/api/report/pdf?kind=search&rid=${s.id}">pdf</a>
     <div class="q">${esc(s.query)}</div>
     <div class="meta">${fmtTs(s.ts)} · k=${s.k} · ${s.chunks_searched.toLocaleString()} chunks · ${s.ms} ms <span class="cached">· stored</span></div>
     <div style="margin-top:6px">${topicChips(s.topics, {kind: "search", id: s.id})}</div>
@@ -161,7 +161,7 @@ function planCard(p){
     <summary>
       <span class="xdel" title="delete this item" onclick='removeItem("plan", ${p.id}, event)'>×</span>
       <a class="pdfx" title="export PDF report"
-         href="/api/report/pdf?kind=plan&id=${p.id}">pdf</a>
+         href="/api/report/pdf?kind=plan&rid=${p.id}">pdf</a>
       <div class="q">${esc(p.query)}</div>
       <div class="meta">${fmtTs(p.ts)} · ${esc(p.model)} · ${p.latency_ms ? p.latency_ms+" ms" : ""} <span class="cached">· stored plan</span></div>
       <div style="margin-top:4px">${topicChips(p.topics, {kind: "plan", id: p.id})}</div>

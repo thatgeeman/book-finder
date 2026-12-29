@@ -564,12 +564,14 @@ def report_pdf(q: str = Query(""), k: int = Query(12, ge=1, le=50),
                year_to: int | None = Query(None, ge=1900, le=2100),
                types: str = Query(""), themes: str = Query(""),
                code: str = Query(""),
-               kind: str = Query(""), rid: int = Query(-1, ge=0)):
+               kind: str = Query(""), rid: int = Query(-1, ge=0),
+               id: int = Query(-1, ge=0)):
     """Export a complete PDF report: provenance (repo, commit, model, time),
     the learning path, and references grouped by book with file paths. From a
     live query, or from a stored history entry (kind=search|plan&rid=id)."""
     from .report import build_report_pdf
 
+    rid = rid if rid > 0 else id
     if kind in ("search", "plan") and rid > 0:
         data = _report_from_history(kind, rid)
     else:
