@@ -82,7 +82,8 @@ def _topo_order(concepts: list[dict]) -> list[dict]:
 
 def build_learning_path(query: str, k_per_concept: int | None = None,
                         max_concepts: int = MAX_CONCEPTS,
-                        chunks_count: int | None = None) -> dict:
+                        chunks_count: int | None = None,
+                        filters: dict | None = None) -> dict:
     """Returns {"plan": str|None, "meta": {...}, "per_concept": [...],
     "plan_ms": total elapsed}.
 
@@ -94,7 +95,7 @@ def build_learning_path(query: str, k_per_concept: int | None = None,
     with _ACTIVE_LOCK:
         _ACTIVE[t0] = ["planning prerequisite concepts", query]
     try:
-        result = _build(query, k_per_concept, max_concepts, chunks_count, t0)
+        result = _build(query, k_per_concept, max_concepts, chunks_count, t0, filters)
     finally:
         with _ACTIVE_LOCK:
             _ACTIVE.pop(t0, None)
@@ -114,7 +115,8 @@ def build_learning_path(query: str, k_per_concept: int | None = None,
 
 
 def _build(query: str, k_per_concept: int | None, max_concepts: int,
-           chunks_count: int | None, token: float) -> dict:
+           chunks_count: int | None, token: float,
+           filters: dict | None = None) -> dict:
     meta = llm.plan_concepts(query)
     # validate the dependency graph before trusting the planner's ordering
     concepts = _topo_order(meta.get("concepts", [])[:max_concepts])
@@ -124,7 +126,8 @@ def _build(query: str, k_per_concept: int | None, max_concepts: int,
     n = len(concepts)
     for ci, c in enumerate(concepts):
         _set_stage(token, f"retrieving chapters ({ci + 1}/{n}): {c['concept']}")
-        res = search(c["concept"], k=k_per_concept or CHUNK_POOL)
+        res = search(c["concept"], k=k_per_concept or CHUNK_POOL,
+                     filters=filters)
         chapters = []
         for g in res.get("groups", []):
             for ch in g.get("chapters", []):

@@ -69,6 +69,17 @@
   details.group summary::before { content: "▸"; color: var(--dim); font-size: 12px; }
   details[open].group summary::before { content: "▾"; }
   .gtitle { font-weight: 650; font-size: 15px; }
+  .scope { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center;
+           margin: 6px 0 4px; font-size: 13px; color: var(--dim); }
+  .scope input[type="number"] { width: 62px; }
+  .scope input, .scope select { background: var(--panel2); color: var(--text);
+           border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; }
+  .scope label { display: inline-flex; gap: 4px; align-items: center; }
+  .scope button { background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+           border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+  .badge { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px;
+           color: var(--dim); font-size: 11px; padding: 1px 8px; margin-left: 6px;
+           white-space: nowrap; }
   .gmeta { color: var(--dim); font-size: 12px; }
   .gpath { color: var(--dim); font-size: 11px; margin-left: auto; max-width: 260px;
            overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -131,6 +142,17 @@
   </div>
   <div class="opts">
     <label><input type="checkbox" id="llm"> AI reading plan <span id="llmstate"></span></label>
+    <a href="#" id="scopeToggle" style="margin-left:12px">scope ⌄</a>
+  </div>
+  <div class="scope" id="scope" style="display:none">
+    <label>year <input id="yf" type="number" placeholder="from" min="1900" max="2100"> – <input id="yt" type="number" placeholder="to" min="1900" max="2100"></label>
+    <span>type</span>
+    <label><input type="checkbox" class="ftype" value="book"> book</label>
+    <label><input type="checkbox" class="ftype" value="paper"> paper</label>
+    <label><input type="checkbox" class="ftype" value="notes"> notes</label>
+    <label>code <select id="fsel"><option value="">any</option><option value="heavy">code-heavy</option><option value="light">less code</option></select></label>
+    <label>themes <input id="fthemes" placeholder="comma, separated" style="width:150px"></label>
+    <button id="sclear" type="button">clear</button>
   </div>
   <div class="meta" id="meta"></div>
   <div class="meta" id="planprog" style="display:none; margin-top:-4px; color:var(--accent)"></div>
@@ -278,7 +300,7 @@ function render(data, q){
     }).join("");
     return `<details class="group" ${gi === 0 ? "open" : ""}>
       <summary>
-        <span class="gtitle">${esc(g.book_title)}</span><span class="fmt">${g.format}</span>
+        <span class="gtitle">${esc(g.book_title)}</span><span class="fmt">${g.format}</span>${bookBadge(g)}
         ${g.authors ? `<span class="gmeta">${esc(g.authors)}</span>` : ""}
         <span class="gmeta">${g.chapters.length} chapter${g.chapters.length>1 ? "s" : ""} · best ${g.best_score.toFixed(3)}</span>
         <span class="gpath">${esc(dir)}</span>
@@ -316,12 +338,14 @@ $("results").addEventListener("click", e => {
 async function doSearch(){
   const q = $("q").value.trim();
   if (!q) return;
-  history.replaceState(null, "", "?q=" + encodeURIComponent(q));  // deep-linkable
+  const all = scopeParams();          // deep-linkable scope + query
+  all.set("q", q);
+  history.replaceState(null, "", "?" + all.toString());
   $("go").disabled = true;
   $("meta").textContent = "searching…";
   if ($("llm").checked) startProg();
   try{
-    const url = `/api/search?q=${encodeURIComponent(q)}&k=12` +
+    const url = `/api/search?${all.toString()}&k=12` +
       ($("llm").checked ? "&llm=1" : "") + (window.__refresh ? "&refresh=1" : "");
     const data = await (await fetch(url)).json();
     window.__refresh = false;
@@ -358,6 +382,37 @@ function stopProg(){
   el.style.display = "none";
   el.textContent = "";
 }
+
+// scope filters: year range, doc types, code band, theme tags
+function scopeParams(){
+  const p = new URLSearchParams();
+  if ($("yf").value.trim()) p.set("year_from", $("yf").value.trim());
+  if ($("yt").value.trim()) p.set("year_to", $("yt").value.trim());
+  const ts = [...document.querySelectorAll(".ftype:checked")].map(c => c.value);
+  if (ts.length) p.set("types", ts.join(","));
+  if ($("fsel").value) p.set("code", $("fsel").value);
+  if ($("fthemes").value.trim()) p.set("themes", $("fthemes").value.trim());
+  return p;
+}
+function bookBadge(g){
+  const parts = [];
+  if (g.pub_year) parts.push(String(g.pub_year));
+  if (g.doc_type) parts.push(g.doc_type);
+  if (g.code_density != null)
+    parts.push(g.code_density >= 0.4 ? "code-heavy" :
+               (g.code_density <= 0.05 ? "no code" : "some code"));
+  return parts.length ? `<span class="badge">${parts.join(" · ")}</span>` : "";
+}
+$("scopeToggle").onclick = e => {
+  e.preventDefault();
+  const sc = $("scope");
+  sc.style.display = sc.style.display === "none" ? "flex" : "none";
+};
+$("sclear").onclick = () => {
+  ["yf", "yt", "fthemes"].forEach(id => { $(id).value = ""; });
+  document.querySelectorAll(".ftype").forEach(c => { c.checked = false; });
+  $("fsel").value = "";
+};
 
 $("stopsync").onclick = async () => {
   $("stopsync").disabled = true;
@@ -412,8 +467,18 @@ $("rebuild").onclick = async () => {
   poll();
 };
 
-// deep link: /?q=<query> runs the search on load (shareable/bookmarkable)
-const _initQ = new URLSearchParams(location.search).get("q");
+// deep link: /?q=<query>[&scope params] runs the search on load
+const _ip = new URLSearchParams(location.search);
+const _SCOPE_KEYS = ["year_from", "year_to", "types", "code", "themes"];
+const _yf = _ip.get("year_from"), _yt = _ip.get("year_to");
+if (_yf) $("yf").value = _yf;
+if (_yt) $("yt").value = _yt;
+if (_ip.get("code")) $("fsel").value = _ip.get("code");
+if (_ip.get("themes")) $("fthemes").value = _ip.get("themes");
+const _types = (_ip.get("types") || "").split(",").filter(Boolean);
+document.querySelectorAll(".ftype").forEach(c => { c.checked = _types.includes(c.value); });
+if (_SCOPE_KEYS.some(k => _ip.get(k))) $("scope").style.display = "flex";
+const _initQ = _ip.get("q");
 if (_initQ){ $("q").value = _initQ; doSearch(); }
 poll();
 </script>

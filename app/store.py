@@ -26,7 +26,9 @@ CREATE TABLE IF NOT EXISTS books(
   title TEXT, authors TEXT, format TEXT,
   page_count INTEGER, mtime REAL, size INTEGER,
   status TEXT DEFAULT 'indexed', note TEXT,
-  ingested_at TEXT
+  ingested_at TEXT,
+  pub_year INTEGER, doc_type TEXT,
+  code_density REAL, technical REAL
 );
 CREATE TABLE IF NOT EXISTS chunks(
   id INTEGER PRIMARY KEY,
@@ -107,6 +109,10 @@ def init_db():
         book_cols = {r["name"] for r in conn.execute("PRAGMA table_info(books)").fetchall()}
         if "tags" not in book_cols:
             conn.execute("ALTER TABLE books ADD COLUMN tags TEXT")
+        for col, decl in (("pub_year", "INTEGER"), ("doc_type", "TEXT"),
+                          ("code_density", "REAL"), ("technical", "REAL")):
+            if col not in book_cols:
+                conn.execute(f"ALTER TABLE books ADD COLUMN {col} {decl}")
         for table in ("plans", "searches"):
             cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
             if "topics" not in cols:
@@ -138,33 +144,92 @@ def stored_model() -> str | None:
         return row["value"] if row else None
 
 
-def lexical_rank(tokens: list[str], limit: int = 60) -> list[dict]:
+def lexical_rank(tokens: list[str], limit: int = 60,
+                 filters: dict | None = None) -> list[dict]:
     """BM25-ranked chunks for a tokenized query, via the FTS5 index.
 
     Returns dicts with chunk_id, book/chapter metadata and a snippet, best
     match first; empty when there are no tokens or the index is not built.
-    SQLite's bm25() is more-negative-is-better, hence ORDER BY ... ASC.
-    """
+    SQLite's bm25() is more-negative-is-better, hence ORDER BY ... ASC."""
     if not tokens:
         return []
     match = " OR ".join('"' + t.replace('"', " ") + '"' for t in tokens)
+    where, params = book_filter_sql(filters)
     try:
         with connect() as conn:
             rows = conn.execute(
-                """SELECT f.rowid AS chunk_id, f.s,
+                f"""SELECT f.rowid AS chunk_id, f.s,
                           c.book_id, c.chapter, c.page_start, c.page_end,
                           b.title, b.authors, b.format, b.rel_path,
+                          b.pub_year, b.doc_type, b.code_density,
                           substr(c.text, 1, 420) AS snippet
                    FROM (SELECT rowid, bm25(chunks_fts) AS s FROM chunks_fts
-                         WHERE chunks_fts MATCH ? ORDER BY s LIMIT ?) f
+                         WHERE chunks_fts MATCH ?) f
                    JOIN chunks c ON c.id = f.rowid
                    JOIN books b ON b.id = c.book_id
-                   ORDER BY f.s ASC""",
-                (match, limit),
+                   {("WHERE " + where) if where else ""}
+                   ORDER BY f.s ASC LIMIT ?""",
+                [match, *params, limit],
             ).fetchall()
     except sqlite3.OperationalError:
         return []  # index not built yet on this database
     return [dict(r) for r in rows]
+
+
+def book_filter_sql(f: dict | None) -> tuple[str, list]:
+    """SQL predicate over the books table for scope filters (year range, doc
+    types, theme tags, code band). Empty filters yield no clause."""
+    if not f:
+        return "", []
+    clauses: list[str] = []
+    params: list = []
+    if f.get("year_from") is not None:
+        clauses.append("b.pub_year >= ?")
+        params.append(f["year_from"])
+    if f.get("year_to") is not None:
+        clauses.append("b.pub_year <= ?")
+        params.append(f["year_to"])
+    types = [t for t in (f.get("types") or []) if t]
+    if types:
+        clauses.append(f"b.doc_type IN ({','.join('?' * len(types))})")
+        params.extend(types)
+    for t in f.get("themes") or []:
+        clauses.append("b.tags LIKE ?")
+        params.append(f'%"{t.strip().lower()}"%')
+    band = f.get("code")
+    if band == "heavy":
+        clauses.append("b.code_density >= 0.4")
+    elif band == "light":
+        clauses.append("b.code_density < 0.4")
+    return " AND ".join(clauses), params
+
+
+def allowed_book_ids(f: dict | None) -> set[int] | None:
+    """Book ids matching the scope filters (None when unfiltered) — used to
+    mask the flat vector matrix before scoring."""
+    if not f:
+        return None
+    where, params = book_filter_sql(f)
+    sql = "SELECT b.id FROM books b" + (f" WHERE {where}" if where else "")
+    with connect() as conn:
+        return {r["id"] for r in conn.execute(sql, params).fetchall()}
+
+
+def books_missing_meta() -> list[dict]:
+    with connect() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT id, rel_path, title, page_count FROM books "
+            "WHERE doc_type IS NULL").fetchall()]
+
+
+def update_book_meta(book_id: int, meta: dict) -> None:
+    with connect() as conn:
+        conn.execute(
+            """UPDATE books SET pub_year=?, doc_type=?, code_density=?, technical=?
+               WHERE id=?""",
+            (meta.get("pub_year"), meta.get("doc_type"), meta.get("code_density"),
+             meta.get("technical"), book_id),
+        )
 
 
 def set_model():
@@ -182,18 +247,26 @@ def known_files() -> dict[str, tuple[int, float, int, str]]:
     return {r["rel_path"]: (r["id"], r["mtime"], r["size"], r["status"]) for r in rows}
 
 
-def save_book(conn: sqlite3.Connection, rel_path: str, mtime: float, size: int, book, vectors: np.ndarray):
+def save_book(conn: sqlite3.Connection, rel_path: str, mtime: float, size: int, book, vectors: np.ndarray,
+              meta: dict | None = None):
     tags = json.dumps(getattr(book, "tags", None) or [])
+    meta = meta or {}
+    authors = meta.get("authors") or book.authors
     cur = conn.execute(
-        """INSERT INTO books(rel_path, title, authors, format, page_count, mtime, size, status, note, tags, ingested_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?, datetime('now'))
+        """INSERT INTO books(rel_path, title, authors, format, page_count, mtime, size, status, note, tags,
+                               pub_year, doc_type, code_density, technical, ingested_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, datetime('now'))
            ON CONFLICT(rel_path) DO UPDATE SET
              title=excluded.title, authors=excluded.authors, format=excluded.format,
              page_count=excluded.page_count, mtime=excluded.mtime, size=excluded.size,
              status=excluded.status, note=excluded.note, tags=excluded.tags,
+             pub_year=excluded.pub_year, doc_type=excluded.doc_type,
+             code_density=excluded.code_density, technical=excluded.technical,
              ingested_at=excluded.ingested_at""",
-        (rel_path, book.title, book.authors, book.fmt, book.page_count, mtime, size,
-         "indexed" if book.chunks else "skipped", book.note, tags),
+        (rel_path, book.title, authors, book.fmt, book.page_count, mtime, size,
+         "indexed" if book.chunks else "skipped", book.note, tags,
+         meta.get("pub_year"), meta.get("doc_type"), meta.get("code_density"),
+         meta.get("technical")),
     )
     book_id = conn.execute("SELECT id FROM books WHERE rel_path=?", (rel_path,)).fetchone()["id"]
     conn.execute("DELETE FROM chunks WHERE book_id=?", (book_id,))
@@ -856,7 +929,8 @@ def _load_matrix_from_db() -> tuple[np.ndarray, list[dict]]:
     with connect() as conn:
         rows = conn.execute(
             """SELECT c.id cid, c.embedding, c.chapter, c.chapter_idx, c.page_start, c.page_end,
-                      c.text, b.id bid, b.rel_path, b.title, b.authors, b.format
+                      c.text, b.id bid, b.rel_path, b.title, b.authors, b.format,
+                      b.pub_year, b.doc_type, b.code_density
                FROM chunks c JOIN books b ON b.id=c.book_id
                WHERE b.status IN ('indexed','missing')
                ORDER BY c.id"""
@@ -907,8 +981,9 @@ def _load_vectors_from_disk_or_db() -> tuple[np.ndarray, list[dict]]:
             data = np.load(MATRIX_PATH, allow_pickle=False)
             mat = data["mat"]
             meta_rows = json.loads(data["meta"].tobytes().decode())
-            if chunk_count() == len(meta_rows):
-                return mat, meta_rows
+            if (chunk_count() == len(meta_rows) and meta_rows
+                    and "pub_year" in meta_rows[0]):
+                return mat, meta_rows  # npz pre-dating the meta columns is stale
         except Exception:
             pass
     mat, meta_rows = _load_matrix_from_db()

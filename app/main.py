@@ -87,6 +87,25 @@ def startup():
             except Exception:
                 pass
 
+    def backfill_book_meta():
+        from . import metadata
+
+        rows = store.books_missing_meta()
+        for row in rows:
+            try:
+                _title, _chapters, texts = store.book_text_for_tags(row["id"])
+                store.update_book_meta(row["id"], metadata.derive(
+                    row["rel_path"], row["title"], None, row["page_count"] or 0,
+                    texts))
+            except Exception:
+                pass
+        if rows:
+            # refresh the cached matrix so the new meta fields reach search
+            try:
+                store.rebuild_vector_cache()
+            except Exception:
+                pass
+
     def refresh_vocab_and_topic_backfill():
         try:
             if not store._top_vocabulary():
@@ -96,6 +115,7 @@ def startup():
             pass
 
     threading.Thread(target=backfill_book_tags, daemon=True).start()
+    threading.Thread(target=backfill_book_meta, daemon=True).start()
     threading.Thread(target=refresh_vocab_and_topic_backfill, daemon=True).start()
 
     def idle_watcher():
@@ -310,15 +330,34 @@ def stop_ingest():
 
 @app.get("/api/search")
 def api_search(q: str = Query(..., min_length=1), k: int = Query(12, ge=1, le=50),
-               llm: bool = Query(False), refresh: bool = Query(False)):
+               llm: bool = Query(False), refresh: bool = Query(False),
+               year_from: int | None = Query(None, ge=1900, le=2100),
+               year_to: int | None = Query(None, ge=1900, le=2100),
+               types: str = Query(""), themes: str = Query(""),
+               code: str = Query("")):
     from .config import LLM_MODEL
 
     qn = store.normalize_query(q)
     chunks_now = store.chunk_count()
 
+    # scope filters (year range / doc types / themes / code band). The search
+    # cache is keyed without them, so filtered queries bypass it entirely.
+    filters: dict = {}
+    if year_from is not None:
+        filters["year_from"] = year_from
+    if year_to is not None:
+        filters["year_to"] = year_to
+    if types.strip():
+        filters["types"] = [t.strip() for t in types.split(",") if t.strip()]
+    if themes.strip():
+        filters["themes"] = [t.strip() for t in themes.split(",") if t.strip()]
+    if code in ("heavy", "light"):
+        filters["code"] = code
+    filters = filters or None
+
     # refresh=1 bypasses the stored result (and refreshes it); otherwise the
     # cache is used only when the index size is unchanged since the query ran
-    cached = None if refresh else store.find_search(qn, k, chunks_now)
+    cached = None if (refresh or filters) else store.find_search(qn, k, chunks_now)
     if cached is not None:
         out = cached
         out["chunks_searched"] = chunks_now
@@ -329,10 +368,11 @@ def api_search(q: str = Query(..., min_length=1), k: int = Query(12, ge=1, le=50
             # the ranking (no-op when the model returns nothing usable)
             from .llm import rewrite_query
             rewrites = rewrite_query(q)
-        out = search(q, k=k, rewrites=rewrites)
+        out = search(q, k=k, rewrites=rewrites, filters=filters)
         fallback = store.book_tags_by_id(out["groups"][0]["book_id"]) if out.get("groups") else []
         out["topics"] = store.topics_for_query(q, fallback)
-        store.upsert_search(q, k, out["ms"], chunks_now, out, topics=out["topics"])
+        if not filters:
+            store.upsert_search(q, k, out["ms"], chunks_now, out, topics=out["topics"])
         out["cached"] = False
 
     if llm and out.get("groups"):
@@ -348,7 +388,7 @@ def api_search(q: str = Query(..., min_length=1), k: int = Query(12, ge=1, le=50
                 out["plan_already_known"] = meta.get("already_known", [])
         else:
             from .learning_path import build_learning_path
-            result = build_learning_path(q, chunks_count=chunks_now)
+            result = build_learning_path(q, chunks_count=chunks_now, filters=filters)
             out["plan_concepts"] = [pc["concept"] for pc in result["per_concept"]]
             out["plan_already_known"] = result["meta"].get("already_known", [])
             plan = result["plan"]

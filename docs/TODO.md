@@ -26,6 +26,39 @@ to **Done** as they land; keep this file current with the code.
       a parser in `extractor.py`)
 - [ ] Debounced search-as-you-type + `/` keyboard shortcut to focus the input
 
+## Planned: graph evaluation & book metadata
+
+- [x] **Metadata extraction at ingest** (offline heuristics, no LLM): year
+      (filename `\((19|20)\d\d\)` first, then PDF/EPUB metadata dates),
+      authors fallback from `Author - Title (year).pdf` filenames, doc type
+      enum (book/paper/notes), code density (fraction of chunks with
+      code-like lines), technicality score. Stored via the ALTER-TABLE
+      migration pattern + JSON blob; backfill thread for indexed books;
+      badges (year · type · code-heavy) on result cards and /library.
+- [x] **UI facets (user selection)**: search-page filters for doc type,
+      min year, code density and technicality; deep-linkable params applied
+      server-side (masked vector rows + lexical WHERE) and to per-concept
+      agentic retrieval; user selection overrides automatic preference.
+- [ ] **Hierarchical retrieval (narrow → widen)**: metadata strata
+      (type × recency × code band); query intent picks a preferred stratum
+      (LLM classification when configured, keyword heuristics otherwise);
+      graph-eval coverage decides widening — a concept with no/thin coverage
+      in the narrow stratum retries widened. Eval UI shows stratum + widening.
+- [ ] **Metadata into synthesis**: metadata line on every reference the
+      synthesizer sees; prompt guidance (recent editions in fast-moving
+      fields, code-heavy books for implementation steps, papers for primary
+      sources). Hints — the facets/hierarchy control filtering.
+- [ ] **Explicit graph evaluation** after retrieval, before synthesis:
+      coverage per concept (0-coverage → one rewritten-query retry, then
+      declared a gap); edge integrity (dangling/transitive-redundant edges
+      reported); planner-order vs validated-topo-order corrections;
+      same-book precedence density for edges; structure metrics (roots,
+      longest chain, fan-out, depth); known-knowledge exclusion check.
+      Result surfaced as `plan_eval` (collapsible UI section) and logged as
+      `pipeline="graph_eval"`; gaps/corrections passed to the synthesizer.
+- [ ] Unit tests for metadata heuristics + smoke-test column assertions;
+      docs sync.
+
 ## Done
 
 - [x] Agentic learning-path planner (`llm=1`): question → LLM plans

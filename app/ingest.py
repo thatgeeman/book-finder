@@ -215,7 +215,12 @@ def _embed_and_store(rel: str, mtime: float, size: int, book, model_idx: int = 0
                 [f"{header} > {c.chapter}\n\n{c.text}" for c in book.chunks],
                 model_idx=model_idx,
             )
-            store.save_book(conn, rel, mtime, size, book, vectors)
+            from . import metadata
+
+            store.save_book(conn, rel, mtime, size, book, vectors,
+                            meta=metadata.derive(
+                                rel, book.title, book.authors, book.page_count,
+                                [c.text for c in book.chunks]))
             store.dequeue(rel, conn)
         else:
             store.mark_book(conn, rel, mtime, size, book.fmt, "skipped",

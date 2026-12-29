@@ -244,6 +244,25 @@ as queries that hinge on meaning.
 The API returns book title, authors, format, chapter, page range, score,
 excerpt, and the library-relative path of every result.
 
+### Book metadata & search scope
+
+At ingest each book derives offline metadata (no LLM): `pub_year`
+(filename `(19xx|20xx)` first, then PDF/EPUB dates), `doc_type`
+(book / paper / notes), `code_density` (fraction of chunks with code-like
+lines) and a `technical` score; authors fall back to the
+`Author - Title (year).pdf` filename convention. A startup backfill thread
+fills the columns for books indexed before they existed and rebuilds the
+vector cache afterwards.
+
+Search accepts scope filters — `year_from` / `year_to`, `types`, `themes`
+(matched against the per-book topic tags), `code` (heavy / light) — applied
+to both retrieval sides: the vector matrix is masked per book before
+scoring, and the BM25 query gets the equivalent SQL predicate. Filtered
+queries bypass the search cache (the cache key does not include the
+scope). The UI exposes them as a collapsible "scope" panel, deep-linkable
+through the query string; result cards and book groups show badges like
+`2024 · book · code-heavy`.
+
 ### Reading plans (optional)
 
 Search results and plans are persisted (tables `searches` and `plans`,
