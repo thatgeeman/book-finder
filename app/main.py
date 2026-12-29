@@ -238,6 +238,56 @@ def _md_html(text: str) -> str:
         extensions=["tables", "fenced_code"])
 
 
+def _merge_refs_into_groups(out: dict, refs: list[dict]) -> None:
+    """Make every cited reference visible in the result groups: attach the
+    reference number to an existing chapter, or add the missing book/chapter
+    entry, so the plan's [n] citations resolve to a block below the plan."""
+    groups = out.get("groups") or []
+    by_book = {g["book_id"]: g for g in groups}
+    for ref in refs:
+        g = by_book.get(ref.get("book_id"))
+        existing = None
+        if g:
+            existing = next((c for c in g["chapters"]
+                             if c["chapter"] == ref["chapter"]), None)
+        if existing is not None:
+            existing.setdefault("ref_n", ref["n"])
+            existing.setdefault("via", ref.get("concept"))
+            continue
+        if g is None:
+            g = by_book[ref["book_id"]] = {
+                "book_id": ref["book_id"], "book_title": ref["book_title"],
+                "authors": ref.get("authors"), "format": ref.get("format"),
+                "rel_path": ref.get("rel_path"),
+                "best_score": ref.get("score") or 0.0, "chapters": [],
+            }
+            groups.append(g)
+        g["chapters"].append({
+            "chapter": ref["chapter"], "page_start": ref.get("page_start"),
+            "page_end": ref.get("page_end"), "score": ref.get("score") or 0.0,
+            "snippet": ref.get("snippet") or "", "mentions": 1,
+            "ref_n": ref["n"], "via": ref.get("concept"),
+        })
+
+
+def _linkify_refs(html: str, refs: list[dict]) -> str:
+    """Turn [n] citations in rendered plan HTML into anchor links when n is a
+    retrieved reference number (raw HTML survives python-markdown)."""
+    import re
+
+    nums = {str(r["n"]) for r in refs if r.get("n")}
+    if not nums:
+        return html
+
+    def rep(m):
+        n = m.group(1)
+        if n in nums:
+            return f'<a class="reflink" href="#bfref-{n}">[{n}]</a>'
+        return m.group(0)
+
+    return re.sub(r"\[(\d+)\]", rep, html)
+
+
 def _render_doc(name: str) -> str:
     """Render docs/<name> thematically; /docs shows IMPLEMENTATION.md."""
     docs_dir = (PROJECT_ROOT / "docs").resolve()
@@ -379,6 +429,7 @@ def api_search(q: str = Query(..., min_length=1), k: int = Query(12, ge=1, le=50
         # repeat query on an unchanged index: reuse the stored plan instead of
         # re-running the (multi-call) planning pipeline; refresh=1 bypasses it
         cached_plan = None if refresh else store.find_plan(qn, LLM_MODEL, chunks_now)
+        refs: list[dict] = []
         if cached_plan:
             out["reading_plan"] = cached_plan["plan"]
             out["plan_cached"] = True
@@ -386,22 +437,29 @@ def api_search(q: str = Query(..., min_length=1), k: int = Query(12, ge=1, le=50
             if meta.get("concepts"):
                 out["plan_concepts"] = meta["concepts"]
                 out["plan_already_known"] = meta.get("already_known", [])
+            refs = meta.get("refs") or []
+            _merge_refs_into_groups(out, refs)
         else:
             from .learning_path import build_learning_path
             result = build_learning_path(q, chunks_count=chunks_now, filters=filters)
             out["plan_concepts"] = [pc["concept"] for pc in result["per_concept"]]
             out["plan_already_known"] = result["meta"].get("already_known", [])
             plan = result["plan"]
+            refs = result.get("refs") or []
             if not plan:
                 # agentic synthesis failed; degrade to single-pass synthesis
                 # over the plain search results rather than showing nothing
                 from .llm import reading_plan
                 plan = reading_plan(q, out["groups"], chunks_now,
                                     topics=out.get("topics", []))
+                refs = []  # single-pass numbering does not match the groups
+            else:
+                _merge_refs_into_groups(out, refs)
             out["reading_plan"] = plan
             out["plan_ms"] = result.get("plan_ms")
         if out.get("reading_plan"):
-            out["reading_plan_html"] = _md_html(out["reading_plan"])
+            out["reading_plan_html"] = _linkify_refs(
+                _md_html(out["reading_plan"]), refs)
     return out
 
 

@@ -143,11 +143,14 @@ def _build(query: str, k_per_concept: int | None, max_concepts: int,
                     "book_id": g["book_id"],
                     "book_title": g["book_title"],
                     "authors": g.get("authors"),
+                    "format": g.get("format"),
+                    "rel_path": g.get("rel_path"),
                     "chapter": ch["chapter"],
                     "page_start": ch.get("page_start"),
                     "page_end": ch.get("page_end"),
                     "chapter_pos": ch.get("chapter_pos"),
                     "book_chapters": ch.get("book_chapters"),
+                    "score": ch.get("score"),
                     "snippet": ch["snippet"],
                 })
         per_concept.append({
@@ -157,6 +160,23 @@ def _build(query: str, k_per_concept: int | None, max_concepts: int,
             "chapters": chapters,
         })
 
+    # one continuous numbering across all retrieved references; the same
+    # numbers are cited by the synthesizer and shown on the UI result blocks
+    refs = []
+    n = 0
+    for pc in per_concept:
+        for ch in pc["chapters"]:
+            n += 1
+            ch["ref_n"] = n
+            refs.append({
+                "n": n, "concept": pc["concept"],
+                "book_id": ch["book_id"], "book_title": ch["book_title"],
+                "authors": ch.get("authors"), "format": ch.get("format"),
+                "rel_path": ch.get("rel_path"), "chapter": ch["chapter"],
+                "page_start": ch.get("page_start"), "page_end": ch.get("page_end"),
+                "score": ch.get("score"), "snippet": ch.get("snippet"),
+            })
+
     _set_stage(token, "synthesizing reading path")
     plan = llm.synthesize_path(query, meta, per_concept, chunks_count=chunks_count)
-    return {"plan": plan, "meta": meta, "per_concept": per_concept}
+    return {"plan": plan, "meta": meta, "per_concept": per_concept, "refs": refs}

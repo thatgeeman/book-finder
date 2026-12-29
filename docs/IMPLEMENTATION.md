@@ -323,7 +323,16 @@ if synthesis fails, the original single-pass
 [prompts/reading_plan.system.txt](../prompts/reading_plan.system.txt)
 path over the plain search results takes over. Reasoning-style models can
 spend their whole token budget on hidden thinking tokens; both calls
-retry once with a larger cap when the reply is empty or unparseable.
+retry once with a larger cap when the reply is empty or unparseable, and
+the synthesizer additionally retries when the reply is cut off
+(`finish_reason == "length"`).
+
+Every retrieved chapter gets one continuous reference number. The same
+numbers are cited by the synthesizer, rendered as anchor links in the
+plan HTML, attached to the result cards below (a `via <concept>` tag marks
+chapters that came from the planner rather than the plain search), and
+stored in `plan_meta` so cached replays keep working links. Clicking a
+citation opens and scrolls to its block.
 
 Endpoint availability is probed for 30-second-cached
 results via the models list (skipped entirely when no key is configured for

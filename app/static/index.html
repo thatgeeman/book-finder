@@ -80,6 +80,12 @@
   .badge { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px;
            color: var(--dim); font-size: 11px; padding: 1px 8px; margin-left: 6px;
            white-space: nowrap; }
+  .refn { color: var(--accent2); font-weight: 700; margin-right: 6px; }
+  .via { color: var(--dim); font-size: 11px; margin-left: 8px; border: 1px solid var(--border);
+         border-radius: 8px; padding: 0 6px; white-space: nowrap; }
+  a.reflink { color: var(--accent2); text-decoration: none; font-weight: 600; }
+  a.reflink:hover { text-decoration: underline; }
+  .card.flash { background: rgba(76, 195, 138, .12); border-color: var(--accent2); }
   .gmeta { color: var(--dim); font-size: 12px; }
   .gpath { color: var(--dim); font-size: 11px; margin-left: auto; max-width: 260px;
            overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -292,9 +298,11 @@ function render(data, q){
     const dir = g.rel_path.split("/").slice(0,-1).join("/");
     const chapters = g.chapters.map(r => {
       const pages = r.page_start ? `pp. ${r.page_start}${r.page_end && r.page_end!==r.page_start ? "–"+r.page_end : ""}` : "";
-      return `<div class="card">
+      const ref = r.ref_n ? `<span class="refn">[${r.ref_n}]</span>` : "";
+      const via = r.via ? `<span class="via">via ${esc(r.via)}</span>` : "";
+      return `<div class="card"${r.ref_n ? ` id="bfref-${r.ref_n}"` : ""}>
         <div class="side"><div class="score">${r.score.toFixed(3)}</div></div>
-        <div class="chapter">${esc(r.chapter)} <span class="pages">${pages}${r.mentions>1 ? " · "+r.mentions+" matches" : ""}</span></div>
+        <div class="chapter">${ref}${esc(r.chapter)} <span class="pages">${pages}${r.mentions>1 ? " · "+r.mentions+" matches" : ""}</span>${via}</div>
         <div class="snippet">${hl(r.snippet)}…</div>
       </div>`;
     }).join("");
@@ -333,6 +341,20 @@ $("results").addEventListener("click", e => {
   const {act, path} = btn.dataset;
   if (act === "copy") copyPath(path);
   else if (act === "reveal") revealBook(path);
+});
+
+// plan citations: [n] links scroll to (and open) the matching reference block
+$("plan").addEventListener("click", e => {
+  const a = e.target.closest("a.reflink");
+  if (!a) return;
+  e.preventDefault();
+  const target = document.getElementById((a.getAttribute("href") || "").slice(1));
+  if (!target) return;
+  const group = target.closest("details");
+  if (group) group.open = true;
+  target.scrollIntoView({behavior: "smooth", block: "center"});
+  target.classList.add("flash");
+  setTimeout(() => target.classList.remove("flash"), 1800);
 });
 
 async function doSearch(){

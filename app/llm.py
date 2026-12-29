@@ -335,6 +335,23 @@ def rewrite_query(query: str) -> list[str]:
         return fallback
 
 
+def _refs_from_concepts(per_concept: list[dict]) -> list[dict]:
+    """Flat reference list (same numbering the chapters carry in ref_n), so a
+    cached plan can re-link its citations on replay."""
+    refs = []
+    for pc in per_concept:
+        for ch in pc.get("chapters", []):
+            refs.append({
+                "n": ch.get("ref_n"), "concept": pc["concept"],
+                "book_id": ch.get("book_id"), "book_title": ch.get("book_title"),
+                "authors": ch.get("authors"), "format": ch.get("format"),
+                "rel_path": ch.get("rel_path"), "chapter": ch.get("chapter"),
+                "page_start": ch.get("page_start"), "page_end": ch.get("page_end"),
+                "score": ch.get("score"), "snippet": ch.get("snippet"),
+            })
+    return refs
+
+
 def _format_concept_references(per_concept: list[dict]) -> tuple[str, int]:
     """Numbered chapter excerpts grouped under their concept heading.
 
@@ -360,7 +377,7 @@ def _format_concept_references(per_concept: list[dict]) -> tuple[str, int]:
         if not chapters:
             lines.append("(no matching chapters found in the library)")
         for ch in chapters:
-            n += 1
+            n = ch.get("ref_n") or n + 1
             pages = ""
             if ch.get("page_start"):
                 pages = f", pp. {ch['page_start']}"
@@ -438,26 +455,30 @@ def synthesize_path(query: str, meta: dict, per_concept: list[dict],
         "concepts": [pc["concept"] for pc in per_concept],
         "already_known": meta.get("already_known", []),
         "plan_meta": {"concepts": [pc["concept"] for pc in per_concept],
-                      "already_known": meta.get("already_known", [])},
+                      "already_known": meta.get("already_known", []),
+                      "refs": _refs_from_concepts(per_concept)},
         "user_message": user,
         "pipeline": "learning_path",
     }
     t0 = time.time()
     try:
-        resp = _chat([{"role": "system", "content": system},
-                      {"role": "user", "content": user}],
-                     max_tokens=4000, temperature=0.2)
-        plan = (resp.choices[0].message.content or "").strip()
-        if not plan:
-            # reasoning models can burn the whole budget on hidden thinking
-            # tokens; one retry with the cap raised recovers the visible reply
-            entry.update(ok=True, empty=True,
-                         latency_ms=round((time.time() - t0) * 1000))
-            _log(entry)
-            resp = _chat([{"role": "system", "content": system},
-                          {"role": "user", "content": user}],
-                         max_tokens=8000, temperature=0.2)
-            plan = (resp.choices[0].message.content or "").strip()
+        messages = [{"role": "system", "content": system},
+                    {"role": "user", "content": user}]
+        plan = ""
+        # reasoning models spend part of the budget on hidden thinking tokens:
+        # retry with a larger cap when the reply is empty or cut off
+        # (finish_reason == "length") mid-sentence
+        for budget in (16000, 32000):
+            resp = _chat(messages, max_tokens=budget, temperature=0.2)
+            choice = resp.choices[0]
+            content = (choice.message.content or "").strip()
+            if not content:
+                continue
+            if choice.finish_reason != "length":
+                plan = content
+                break
+            if not plan or len(content) > len(plan):
+                plan = content
         entry.update(ok=True, latency_ms=round((time.time() - t0) * 1000),
                      plan=plan, usage=resp.usage.model_dump() if resp.usage else None)
         _log(entry)

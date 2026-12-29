@@ -61,6 +61,12 @@ to **Done** as they land; keep this file current with the code.
 
 ## Done
 
+- [x] Numbered, linkable plan citations: continuous [n] across retrieved
+      references; plan HTML renders [n] as anchors; the same numbers badge
+      the result cards below (with "via <concept>" tags); cached plans
+      replay links from `plan_meta.refs`; synthesizer retries on truncated
+      replies (`finish_reason == "length"`)
+
 - [x] Agentic learning-path planner (`llm=1`): question → LLM plans
       prerequisite concepts (accounting for what the reader already knows)
       → embedding retrieval per concept (no chapter cap) → LLM synthesizes
