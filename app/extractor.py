@@ -79,7 +79,7 @@ def split_text(text: str, max_chars: int = MAX_CHUNK_CHARS) -> list[str]:
         while len(para) > max_chars:
             cut = para.rfind(". ", 0, max_chars)
             if cut < max_chars // 2:
-                cut = max_chars
+                cut = max_chars - 1  # keep head at <= max_chars (no off-by-one)
             head, para = para[: cut + 1].strip(), para[cut + 1 :].strip()
             if buf:
                 parts.append("\n\n".join(buf))
