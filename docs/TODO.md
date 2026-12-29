@@ -152,6 +152,12 @@ to **Done** as they land; keep this file current with the code.
 
 ## Later / ideas
 
+- [ ] Optional ANN layer for very large libraries: hnswlib behind a
+      `search.ann` config flag (background index build after ingest,
+      brute force below the threshold, delta fusion for un-indexed
+      chunks). Only worth it around 5-10M+ chunks — brute-force BLAS is
+      ~80ms at 1M; faiss only if PQ compression at 50M+ ever matters
+
 - [x] Continuous dispatch pipeline: dispatcher thread keeps extraction pool
       saturated (bounded result queue with backpressure); a pool of embedder
       threads (`ingest.embed_workers`) embeds in parallel — no idle phase
