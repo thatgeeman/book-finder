@@ -4,8 +4,9 @@ Usage:
     BOOKS_DIR=/path/to/test-corpus RAG_DIR=/tmp/rag-test .venv/bin/python tests/smoke_test.py
 
 Verifies: scan/diff, PDF+EPUB ingestion, .rag exclusion, semantic search quality,
-and re-sync picking up changes.
+re-sync picking up changes, and user-managed manual tags surviving re-ingestion.
 """
+import json
 import os
 import sys
 import time
@@ -125,6 +126,42 @@ def main():
     hit = any("zz_regression_probe" in (r.get("rel_path") or "") for r in res["results"])
     check("new book searchable after id churn", hit,
           f"top={res['results'][0]['book_title'] if res['results'] else 'none'}")
+
+    print("8. manual tags (user-added, separate from auto topic tags)")
+    probe_rel = "zz_regression_probe.pdf"
+
+    def listed(rel):
+        return next(d for d in store.list_documents_paged(page=0, per_page=100)["docs"]
+                    if d["rel_path"] == rel)
+
+    check("add normalizes case/whitespace",
+          store.add_book_manual_tag(probe_rel, "  Flux   Capacitor ") == ["flux capacitor"])
+    check("duplicate add is idempotent",
+          store.add_book_manual_tag(probe_rel, "flux capacitor") == ["flux capacitor"])
+    check("listed via documents API",
+          listed(probe_rel)["manual_tags"] == ["flux capacitor"],
+          str(listed(probe_rel).get("manual_tags")))
+    try:
+        store.add_book_manual_tag(probe_rel, "   ")
+        check("empty tag rejected", False)
+    except ValueError:
+        check("empty tag rejected", True)
+    check("unknown book -> None", store.add_book_manual_tag("missing.pdf", "x") is None)
+    check("theme filter matches manual tag",
+          any("zz_regression_probe" in r["rel_path"] for r in
+              search("zzqwyblor", k=5, filters={"themes": ["flux capacitor"]})["results"]))
+
+    # re-ingest the file: auto tags are recomputed, manual tags must survive
+    probe = Path(books_dir) / probe_rel
+    os.utime(probe, (time.time() + 500, time.time() + 500))
+    JOB.start(full=False)
+    st = wait_for_job()
+    check("re-ingest ok", st["state"] == "done" and st["failed"] == 0)
+    check("manual tag survives re-ingest",
+          listed(probe_rel)["manual_tags"] == ["flux capacitor"])
+    check("remove is case-insensitive",
+          store.remove_book_manual_tag(probe_rel, "FLUX CAPACITOR") == [])
+    check("removal persists", listed(probe_rel)["manual_tags"] == [])
 
     print()
     if FAILURES:

@@ -110,6 +110,10 @@ def init_db():
         book_cols = {r["name"] for r in conn.execute("PRAGMA table_info(books)").fetchall()}
         if "tags" not in book_cols:
             conn.execute("ALTER TABLE books ADD COLUMN tags TEXT")
+        if "manual_tags" not in book_cols:
+            # user-assigned tags, stored apart from auto topic tags so
+            # re-ingestion (which recomputes `tags`) never overwrites them
+            conn.execute("ALTER TABLE books ADD COLUMN manual_tags TEXT")
         for col, decl in (("pub_year", "INTEGER"), ("doc_type", "TEXT"),
                           ("code_density", "REAL"), ("technical", "REAL")):
             if col not in book_cols:
@@ -207,8 +211,9 @@ def book_filter_sql(f: dict | None) -> tuple[str, list]:
         clauses.append(f"b.doc_type IN ({','.join('?' * len(types))})")
         params.extend(types)
     for t in f.get("themes") or []:
-        clauses.append("b.tags LIKE ? ESCAPE '\\'")
-        params.append(f'%"{_like_escape(t.strip().lower())}"%')
+        like = f'%"{_like_escape(t.strip().lower())}"%'
+        clauses.append("(b.tags LIKE ? ESCAPE '\\' OR b.manual_tags LIKE ? ESCAPE '\\')")
+        params.extend([like, like])
     band = f.get("code")
     if band == "heavy":
         clauses.append("b.code_density >= 0.4")
@@ -747,7 +752,7 @@ def list_documents() -> list[dict]:
     with connect() as conn:
         rows = conn.execute(
             """SELECT b.rel_path, b.title, b.authors, b.format, b.status, b.note,
-                      b.tags, b.ingested_at, COUNT(c.id) chunks
+                      b.tags, b.manual_tags, b.ingested_at, COUNT(c.id) chunks
                FROM books b LEFT JOIN chunks c ON c.book_id=b.id
                GROUP BY b.id ORDER BY b.ingested_at DESC"""
         ).fetchall()
@@ -758,6 +763,10 @@ def list_documents() -> list[dict]:
             d["tags"] = json.loads(d["tags"]) if d.get("tags") else []
         except ValueError:
             d["tags"] = []
+        try:
+            d["manual_tags"] = json.loads(d["manual_tags"]) if d.get("manual_tags") else []
+        except ValueError:
+            d["manual_tags"] = []
         out.append(d)
     return out
 
@@ -774,7 +783,7 @@ def list_documents_paged(page: int = 0, per_page: int = 10, q: str = "") -> dict
         total = conn.execute(f"SELECT COUNT(*) c FROM books b WHERE {where}", args).fetchone()["c"]
         rows = conn.execute(
             f"""SELECT b.rel_path, b.title, b.authors, b.format, b.status, b.note,
-                       b.tags, b.ingested_at, COUNT(c.id) chunks
+                       b.tags, b.manual_tags, b.ingested_at, COUNT(c.id) chunks
                 FROM books b LEFT JOIN chunks c ON c.book_id=b.id
                 WHERE {where}
                 GROUP BY b.id ORDER BY b.ingested_at DESC
@@ -788,6 +797,10 @@ def list_documents_paged(page: int = 0, per_page: int = 10, q: str = "") -> dict
             d["tags"] = json.loads(d["tags"]) if d.get("tags") else []
         except ValueError:
             d["tags"] = []
+        try:
+            d["manual_tags"] = json.loads(d["manual_tags"]) if d.get("manual_tags") else []
+        except ValueError:
+            d["manual_tags"] = []
         out.append(d)
     return {"total": total, "page": page, "per_page": per_page, "docs": out}
 
@@ -828,6 +841,59 @@ def remove_book_tag(rel_path: str, tag: str) -> list[str] | None:
         tags = [t for t in tags if t != tag]
         conn.execute("UPDATE books SET tags=? WHERE id=?",
                      (json.dumps(tags), row["id"]))
+        return tags
+
+
+_MAX_MANUAL_TAGS = 30
+
+
+def _norm_manual_tag(tag: str) -> str:
+    """Manual tags: lowercase, whitespace collapsed (phrases allowed, matching
+    the theme-filter LIKE matching and the topic vocabulary)."""
+    return " ".join(str(tag).lower().split())
+
+
+def add_book_manual_tag(rel_path: str, tag: str) -> list[str] | None:
+    """Add a user-assigned tag to a book. Returns the updated tag list, or
+    None if the book is unknown; ValueError on an empty tag or when the
+    per-book cap is reached. Idempotent for duplicates."""
+    t = _norm_manual_tag(tag)[:60]
+    if not t:
+        raise ValueError("tag is empty")
+    with connect() as conn:
+        row = conn.execute("SELECT id, manual_tags FROM books WHERE rel_path=?",
+                           (rel_path,)).fetchone()
+        if not row:
+            return None
+        try:
+            tags = json.loads(row["manual_tags"]) if row["manual_tags"] else []
+        except ValueError:
+            tags = []
+        if t not in tags:
+            if len(tags) >= _MAX_MANUAL_TAGS:
+                raise ValueError(f"manual tag limit reached ({_MAX_MANUAL_TAGS})")
+            tags.append(t)
+            conn.execute("UPDATE books SET manual_tags=? WHERE id=?",
+                          (json.dumps(tags), row["id"]))
+        return list(tags)
+
+
+def remove_book_manual_tag(rel_path: str, tag: str) -> list[str] | None:
+    """Remove one manual tag (case/whitespace-insensitive). Returns the
+    remaining tags, or None if the book is unknown."""
+    t = _norm_manual_tag(tag)
+    with connect() as conn:
+        row = conn.execute("SELECT id, manual_tags FROM books WHERE rel_path=?",
+                           (rel_path,)).fetchone()
+        if not row:
+            return None
+        try:
+            tags = json.loads(row["manual_tags"]) if row["manual_tags"] else []
+        except ValueError:
+            tags = []
+        tags = [x for x in tags if x != t]
+        conn.execute("UPDATE books SET manual_tags=? WHERE id=?",
+                      (json.dumps(tags), row["id"]))
         return tags
 
 
@@ -904,12 +970,17 @@ def refresh_topic_vocabulary(limit: int = 400) -> None:
 
     with connect() as conn:
         brows = conn.execute(
-            "SELECT title, tags FROM books WHERE status IN ('indexed','missing')"
+            "SELECT title, tags, manual_tags FROM books WHERE status IN ('indexed','missing')"
         ).fetchall()
     for brow in brows:
         try:
             for t in json.loads(brow["tags"]) if brow["tags"] else []:
                 add(t, 3)  # idf tags are pre-filtered, always topical
+        except ValueError:
+            pass
+        try:
+            for t in json.loads(brow["manual_tags"]) if brow["manual_tags"] else []:
+                add(t, 3)  # user-assigned tags are always topical
         except ValueError:
             pass
         words = tokenize(brow["title"] or "", min_len=3)
