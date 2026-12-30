@@ -662,6 +662,17 @@ def reveal(path: str = Query(...)):
     return {"revealed": str(full)}
 
 
+@app.post("/api/open", dependencies=[Depends(require_token)])
+def open_file(path: str = Query(...)):
+    """Open the file with the system default app (PDF viewer, EPUB reader).
+    Same inside-the-library guard as /api/reveal."""
+    full = (BOOKS_DIR / path).resolve()
+    if BOOKS_DIR not in full.parents or not full.exists():
+        raise HTTPException(404, "file not found on disk")
+    subprocess.Popen(["open", str(full)])
+    return {"opened": str(full)}
+
+
 @app.get("/api/diagnostics")
 def diagnostics():
     """Version/config/stats bundle for issue reports. No secrets: the llm
@@ -918,6 +929,37 @@ def remove_tag(payload: dict = Body(...)):
     if not rel_path or not tag:
         raise HTTPException(400, "rel_path and tag are required")
     remaining = store.remove_book_tag(rel_path, tag)
+    if remaining is None:
+        raise HTTPException(404, "book not found")
+    return {"rel_path": rel_path, "tags": remaining}
+
+
+@app.post("/api/books/manual-tags/add", dependencies=[Depends(require_token)])
+def add_manual_tag(payload: dict = Body(...)):
+    """Add a user-assigned tag to an indexed book (stored apart from the
+    auto topic tags, so re-ingestion never overwrites it)."""
+    rel_path = str(payload.get("rel_path", ""))
+    tag = str(payload.get("tag", "")).strip()
+    if not rel_path or not tag:
+        raise HTTPException(400, "rel_path and tag are required")
+    if len(tag) > 60:
+        raise HTTPException(400, "tag too long (60 chars max)")
+    try:
+        tags = store.add_book_manual_tag(rel_path, tag)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    if tags is None:
+        raise HTTPException(404, "book not found")
+    return {"rel_path": rel_path, "tags": tags}
+
+
+@app.post("/api/books/manual-tags/remove", dependencies=[Depends(require_token)])
+def remove_manual_tag(payload: dict = Body(...)):
+    rel_path = str(payload.get("rel_path", ""))
+    tag = str(payload.get("tag", "")).strip()
+    if not rel_path or not tag:
+        raise HTTPException(400, "rel_path and tag are required")
+    remaining = store.remove_book_manual_tag(rel_path, tag)
     if remaining is None:
         raise HTTPException(404, "book not found")
     return {"rel_path": rel_path, "tags": remaining}
