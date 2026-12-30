@@ -61,6 +61,13 @@ to **Done** as they land; keep this file current with the code.
 
 ## Done
 
+- [x] Manual tags on `/library`: user-added tags per ingested document,
+      stored in a separate `manual_tags` column so re-ingestion (which
+      recomputes auto `tags`) never overwrites them; inline ＋ tag input
+      and hover-× removal; manual tags match the `themes` scope filter and
+      feed the topic vocabulary. Plus `open location` / `open pdf` buttons
+      on every ingested row (`/api/open`, same inside-library guard as
+      `/api/reveal`)
 - [x] Enhance stored plain searches with AI later: checkbox next to each
       history card's pdf link (greyed out when no LLM is configured);
       enhancement reuses the stored retrieval — no rephrasing, no

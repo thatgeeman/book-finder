@@ -256,7 +256,8 @@ fills the columns for books indexed before they existed and rebuilds the
 vector cache afterwards.
 
 Search accepts scope filters — `year_from` / `year_to`, `types`, `themes`
-(matched against the per-book topic tags), `code` (heavy / light) — applied
+(matched against the per-book topic and manual tags), `code` (heavy /
+light) — applied
 to both retrieval sides: the vector matrix is masked per book before
 scoring, and the BM25 query gets the equivalent SQL predicate. Filtered
 queries bypass the search cache (the cache key does not include the
@@ -296,8 +297,13 @@ Topic tags per book are extracted at ingest from title, chapter titles and
 body text (5x/3x/1x weighting, NLTK stopwords plus a book-structure filler
 list), damped by an idf snapshot (`meta.tag_corpus`, refreshed after each
 sync) so corpus-generic words lose to book-specific topics. Books ingested
-before tags existed are backfilled in a startup thread. The `/library` page
-lists ingested documents with their tags and the pending queue from the diff.
+before tags existed are backfilled in a startup thread. Users can also add
+their own tags per book on `/library`; these live in a separate
+`manual_tags` column, so re-ingestion (which recomputes auto `tags`) never
+overwrites them — the same preservation idea as missing-file rows. Manual
+tags match the `themes` scope filter like auto tags and feed the topic
+vocabulary. The `/library` page lists ingested documents with their tags
+and the pending queue from the diff.
 
 When enabled, `llm=1` runs an **agentic learning-path planner**
 (`app/learning_path.py`) instead of a single synthesis pass:
@@ -378,6 +384,7 @@ without the LLM. To use Ollama, set `base_url` to
 | `/api/ingest/status` | GET | Live progress (`state`, `done/total`, `current`, `errors`) |
 | `/api/ingest/stop` | POST | Cooperative cancel; committed books stay indexed |
 | `/api/reveal?path=…` | POST | Reveal in the file manager |
+| `/api/open?path=…` | POST | Open the file with the system default app |
 | `/api/books/problematic` | GET | Books skipped or failed during ingestion |
 | `/api/books/missing` | GET | Missing-from-disk books (index kept) with relink candidates |
 | `/api/books/relink` | POST | Repoint a missing book to a re-provided file; re-indexes on next sync if changed |
@@ -385,11 +392,14 @@ without the LLM. To use Ollama, set `base_url` to
 | `/api/plans` | GET | Stored reading plans |
 | `/api/plans/tags` | GET | Tag cloud aggregate over all queries |
 | `/api/documents` | GET | Paginated ingested books (title keywords) with tags plus pending |
+| `/api/books/tags/remove` | POST | Remove one auto topic tag from a book |
+| `/api/books/manual-tags/add` | POST | Add a user tag (separate column; survives re-ingestion) |
+| `/api/books/manual-tags/remove` | POST | Remove one user tag |
 | `/api/queue/prio` | POST | Priority for a pending book (live next-slot re-pick) |
 | `/api/queue/deprio` | POST | Downgrade prio to front-of-standard (priority 0 row) |
 | `/api/books/retry` | POST | Re-queue a failed/skipped book as changed with prio 2 |
 
-`reveal` resolves the path and requires it to stay inside `books_dir`,
+`reveal` and `open` resolve the path and require it to stay inside `books_dir`,
 preventing path traversal, including symlinks pointing out of
 the library. POST endpoints additionally require the session token described
 below.
@@ -406,9 +416,10 @@ The app is local-first and has no user accounts; it relies on three layers:
    restrictions.
 3. **Per-session token on mutations.** A random token is generated at server
    start, injected only into the served index page, and required as the
-   `X-Book-Finder-Token` header on `POST /api/ingest` and `/api/reveal`.
-   Cross-origin pages can fire POSTs but cannot read the
-   token, so drive-by re-indexing or file-revealing is prevented.
+   `X-Book-Finder-Token` header on every state-changing route (ingest,
+   reveal/open, queue, tags, history, settings). Cross-origin pages can fire
+   POSTs but cannot read the token, so drive-by re-indexing or
+   file-revealing is prevented.
 
 Additionally: all SQL is parameterized; subprocess calls use argv arrays
 (no shell); the UI renders all book-controlled strings through HTML escaping
