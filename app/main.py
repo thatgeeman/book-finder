@@ -662,17 +662,6 @@ def reveal(path: str = Query(...)):
     return {"revealed": str(full)}
 
 
-@app.post("/api/open", dependencies=[Depends(require_token)])
-def open_file(path: str = Query(...)):
-    """Open the file with the system default app (PDF viewer, EPUB reader).
-    Same inside-the-library guard as /api/reveal."""
-    full = (BOOKS_DIR / path).resolve()
-    if BOOKS_DIR not in full.parents or not full.exists():
-        raise HTTPException(404, "file not found on disk")
-    subprocess.Popen(["open", str(full)])
-    return {"opened": str(full)}
-
-
 @app.get("/api/diagnostics")
 def diagnostics():
     """Version/config/stats bundle for issue reports. No secrets: the llm

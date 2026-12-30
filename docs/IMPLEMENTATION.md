@@ -384,7 +384,6 @@ without the LLM. To use Ollama, set `base_url` to
 | `/api/ingest/status` | GET | Live progress (`state`, `done/total`, `current`, `errors`) |
 | `/api/ingest/stop` | POST | Cooperative cancel; committed books stay indexed |
 | `/api/reveal?path=…` | POST | Reveal in the file manager |
-| `/api/open?path=…` | POST | Open the file with the system default app |
 | `/api/books/problematic` | GET | Books skipped or failed during ingestion |
 | `/api/books/missing` | GET | Missing-from-disk books (index kept) with relink candidates |
 | `/api/books/relink` | POST | Repoint a missing book to a re-provided file; re-indexes on next sync if changed |
@@ -399,7 +398,7 @@ without the LLM. To use Ollama, set `base_url` to
 | `/api/queue/deprio` | POST | Downgrade prio to front-of-standard (priority 0 row) |
 | `/api/books/retry` | POST | Re-queue a failed/skipped book as changed with prio 2 |
 
-`reveal` and `open` resolve the path and require it to stay inside `books_dir`,
+`reveal` resolves the path and requires it to stay inside `books_dir`,
 preventing path traversal, including symlinks pointing out of
 the library. POST endpoints additionally require the session token described
 below.
@@ -417,7 +416,7 @@ The app is local-first and has no user accounts; it relies on three layers:
 3. **Per-session token on mutations.** A random token is generated at server
    start, injected only into the served index page, and required as the
    `X-Book-Finder-Token` header on every state-changing route (ingest,
-   reveal/open, queue, tags, history, settings). Cross-origin pages can fire
+   reveal, queue, tags, history, settings). Cross-origin pages can fire
    POSTs but cannot read the token, so drive-by re-indexing or
    file-revealing is prevented.
 

@@ -104,7 +104,6 @@ cloud drive; searching concurrently is safe.
 | `/api/ingest?full=1` | POST | Start incremental (`full=0`) or full re-index |
 | `/api/ingest/status` | GET | Live ingestion progress |
 | `/api/reveal?path=…` | POST | Reveal a book in the file manager |
-| `/api/open?path=…` | POST | Open a book with the default app |
 | `/api/books/problematic` | GET | Books skipped/failed during ingestion |
 
 ## Contributing

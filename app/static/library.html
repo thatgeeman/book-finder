@@ -152,7 +152,6 @@ function rowDoc(d){
     ? `<button class="prio" title="queue a retry at the front of the ingest queue"
         data-act="retry" data-path="${esc(d.rel_path)}">↻ retry</button>` : "";
   const note = d.note ? `<span class="meta" style="color:var(--warn)">${esc(d.note)}</span>` : "";
-  const openLabel = d.format === "pdf" ? "open pdf" : `open ${esc(d.format || "file")}`;
   return `<div class="row">
     <span class="t">${esc(d.title)}</span><span class="fmt">${d.format}</span>${state}${retry}
     <span class="meta">${esc((d.authors||"").slice(0,60))}</span>
@@ -161,8 +160,6 @@ function rowDoc(d){
       data-act="addtag" data-path="${esc(d.rel_path)}">＋ tag</button>
     <button class="rowbtn" title="Show the file in Finder"
       data-act="reveal" data-path="${esc(d.rel_path)}">open location</button>
-    <button class="rowbtn" title="Open with the default app"
-      data-act="openfile" data-path="${esc(d.rel_path)}">${openLabel}</button>
     ${note}
     <span class="path">${esc(d.rel_path)}</span></div>`;
 }
@@ -196,10 +193,6 @@ async function removeManualTag(ev, relPath, tag, el){
 async function revealFile(rel){
   const r = await post(`/api/reveal?path=${encodeURIComponent(rel)}`);
   toast(r.ok ? "Revealing in Finder…" : "Could not reveal file");
-}
-async function openFile(rel){
-  const r = await post(`/api/open?path=${encodeURIComponent(rel)}`);
-  toast(r.ok ? "Opening…" : "Could not open file");
 }
 // inline "＋ tag" flow: the button turns into an input; Enter saves, Esc cancels
 function startAddTag(btn, relPath){
@@ -240,7 +233,6 @@ document.addEventListener("click", e => {
   else if (act === "untagmanual") removeManualTag(e, path, tag, el);
   else if (act === "addtag") startAddTag(el, path);
   else if (act === "reveal") revealFile(path);
-  else if (act === "openfile") openFile(path);
 });
 function go(dn){ const np = page + dn; if (np < 0 || np*PER >= total) return; page = np; loadPage(); }
 function pgo(dn){ const np = ppage + dn; if (np < 0 || np*PER >= ptotal) return; ppage = np; loadPage(); }
