@@ -178,7 +178,13 @@ def _lexical_rank(query: str, info: dict, chunk_ids: dict, pos: dict,
 
 
 def search(query: str, k: int = 12, rewrites: list[str] | None = None,
-           filters: dict | None = None) -> dict:
+           filters: dict | None = None, track: bool = True) -> dict:
+    """`track=False` silences the live progress stages (used for the
+    per-concept retrieval inside the plan builder, which labels stages
+    itself)."""
+    from contextlib import nullcontext
+
+    from . import progress
     t0 = time.time()
     mat, meta = load_vectors()
     if mat.shape[0] == 0:
@@ -186,7 +192,9 @@ def search(query: str, k: int = 12, rewrites: list[str] | None = None,
 
     queries = [query] + [r for r in (rewrites or [])
                          if r and r.strip() and r != query]
-    qvecs = [embed_query(q) for q in queries]
+    sc = (lambda l, k: progress.stage(l, k)) if track else (lambda l, k: nullcontext())
+    with sc("embedding query", "embed"):
+        qvecs = [embed_query(q) for q in queries]
     qtoks = _tokens(query)
 
     allowed = store.allowed_book_ids(filters)
@@ -203,10 +211,11 @@ def search(query: str, k: int = 12, rewrites: list[str] | None = None,
     pos = _chapter_positions(meta)
     cid_to_row = {int(m["cid"]): i for i, m in enumerate(meta)
                   if m.get("cid") not in (None, -1)}
-    for q, qvec in zip(queries, qvecs):
-        rankings.append(_vector_rank(qvec, mat, meta, qtoks, info,
-                                     chunk_ids, best_sim, mentions, pos, mask))
-        rankings.append(_lexical_rank(q, info, chunk_ids, pos, filters, cid_to_row))
+    with sc("searching ingested documents", "search"):
+        for q, qvec in zip(queries, qvecs):
+            rankings.append(_vector_rank(qvec, mat, meta, qtoks, info,
+                                         chunk_ids, best_sim, mentions, pos, mask))
+            rankings.append(_lexical_rank(q, info, chunk_ids, pos, filters, cid_to_row))
 
     # Reciprocal Rank Fusion across all ranking lists
     fused: dict[tuple, float] = {}

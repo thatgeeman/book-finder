@@ -13,6 +13,7 @@ import time
 from datetime import datetime, timezone
 
 from . import config
+from . import progress
 from .config import PROJECT_ROOT, RAG_DIR
 
 PROMPT_PATH = PROJECT_ROOT / "prompts" / "reading_plan.system.txt"
@@ -160,12 +161,13 @@ def reading_plan(query: str, groups: list[dict], chunks_count: int | None = None
     }
     t0 = time.time()
     try:
-        resp = _get_client().chat.completions.create(
-            model=config.LLM_MODEL,
-            messages=messages,
-            temperature=0.2,
-            max_tokens=900,
-        )
+        with progress.stage("synthesizing plan (single pass)", "synth1"):
+            resp = _get_client().chat.completions.create(
+                model=config.LLM_MODEL,
+                messages=messages,
+                temperature=0.2,
+                max_tokens=900,
+            )
         plan = (resp.choices[0].message.content or "").strip()
         entry.update(
             ok=True,

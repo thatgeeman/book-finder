@@ -236,6 +236,29 @@ def main():
           (meta3.get("refs") or [{}])[0].get("rel_path") == probe_rel
           and row3["chunks_count"] == chunks, json.dumps(meta3)[:120])
 
+    print("11. live progress stages + eta")
+    from app import progress
+    progress.begin("smoke progress query", "plain")
+    with progress.stage("embedding query", "embed"):
+        pass
+    with progress.stage("searching ingested documents", "search"):
+        pass
+    st = progress.get_status()
+    check("stage trail recorded",
+          st["active"] and [d["key"] for d in st["done"]] == ["embed", "search"],
+          str(st.get("done")))
+    progress.end()
+    check("inactive after end", progress.get_status()["active"] is False)
+    check("eta math (leftover + future stages)",
+          progress.eta_estimate(["a", "b"], [], {"a": 2.0, "b": 3.0}, "a", 1.0) == 4.0)
+    check("eta unknown without history",
+          progress.eta_estimate(["a", "b"], [], {"a": 2.0}, "a", 1.0) is None)
+    check("eta clamps negative leftover",
+          progress.eta_estimate(["a", "b"], [], {"a": 2.0, "b": 3.0}, "a", 5.0) == 3.0)
+    with progress.stage("orphan", "orphan"):
+        pass
+    check("orphan stage leaves no trail", progress.get_status()["active"] is False)
+
     print()
     if FAILURES:
         print(f"FAILED: {len(FAILURES)} checks: {FAILURES}")

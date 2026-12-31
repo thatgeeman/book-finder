@@ -386,7 +386,7 @@ without the LLM. To use Ollama, set `base_url` to
 | `/docs` | GET | This document, rendered |
 | `/api/search?q=…&k=12&llm=1` | GET | Chapter-level search |
 | `/api/report/pdf` | GET | PDF report export (live query or `kind=search|plan&rid=id` from history) |
-| `/api/plan_status` | GET | Live agentic-plan progress (stage + elapsed) |
+| `/api/plan_status` | GET | Live search/plan progress: stage, elapsed, ETA, completed-stage trail |
 | `/api/history/remove` | POST | Delete one stored history item by id |
 | `/api/history/enhance` | POST | AI-enhance a stored plain search (reuses stored retrieval; plan lands in AI plans) |
 | `/api/status` | GET | Index stats, pending diff, ingestion state, LLM availability |

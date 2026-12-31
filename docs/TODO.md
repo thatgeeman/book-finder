@@ -69,6 +69,19 @@ to **Done** as they land; keep this file current with the code.
       reproduce the recorded `num_refs`, so a wrong book is never linked),
       and the JSONL history importer now carries `plan_meta`/`chunks_count`/
       `topics` and repairs rows imported without them
+- [x] UI polish pass: disclosure arrows (▸/▾ and browser-default triangles)
+      removed app-wide; PDF export button loses its glyph, takes the small
+      button style and sits at the AI-plan box corner; result-group actions
+      (open location / copy path / show in library) moved next to the book
+      title in the group header instead of the group footer
+- [x] Live search progress + ETA: a unified stage registry (`app/progress.py`)
+      spans the whole request — embedding query → searching ingested docs →
+      planning concepts → retrieving per concept → validating graph →
+      synthesizing path (plus single-pass fallback and history-enhance
+      shapes) — and `/api/plan_status` now returns stage + elapsed + ETA from
+      rolling per-stage averages (no estimate on a first run, never a
+      fabricated one) + the completed-stage trail; the search page shows this
+      for every search, not just AI plans
 - [x] Reference drawer: `[n]` citations (live plan, history plans, stored
       chapter rows) open the book's library card on the side — entry row +
       this-reference detail + tags + open location / copy path; "show
