@@ -143,7 +143,7 @@ const post = (url, payload) => fetch(url, {method: "POST",
   body: JSON.stringify(payload || {})});
 let tab = "searches", page = 0, tag = "", total = 0;
 const PER = 5;
-const esc = s => (s||"").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const fmtTs = ts => (ts||"").replace("T"," ").slice(0,16) + " UTC";
 
 async function removeTopic(payload, ev){
@@ -303,7 +303,7 @@ function toast(msg){ const t=$("toast"); t.textContent=msg; t.style.display="blo
 // [n] citations (and stored chapter rows) open the book's library card on
 // the side, with this reference's detail, its tags and the open/copy
 // actions; clicking the main section outside the pane (or Esc) dismisses.
-const RD = { open: false, path: null, n: null, ref: {} };
+const RD = { open: false, path: null, n: null, ref: {}, anchor: null };
 const rdPost = url => fetch(url, {method: "POST", headers: {"X-Book-Finder-Token": TOKEN}});
 const rdPostJson = (url, body) => fetch(url, {method: "POST",
   headers: {"Content-Type": "application/json", "X-Book-Finder-Token": TOKEN},
@@ -314,21 +314,29 @@ async function rdOpen(anchor){
   if (!path) return;
   let ref = {};
   try { ref = JSON.parse(anchor.dataset.ref || "{}"); } catch(e){}
-  RD.open = true; RD.path = path; RD.ref = ref;
+  RD.open = true; RD.path = path; RD.ref = ref; RD.anchor = anchor;
   RD.n = ((anchor.getAttribute("href") || "").match(/bfref-(\d+)/) || [])[1] || null;
   $("refdrawer").hidden = false; $("refback").hidden = false;
   $("rdtitle").textContent = ref.chapter ? "reference [" + (RD.n || "?") + "]" : "library entry";
   $("rdbody").innerHTML = `<div class="rdmeta">loading…</div>`;
+  let doc = null, fail = "";
   try {
     const r = await fetch("/api/books/entry?path=" + encodeURIComponent(path));
-    if (!r.ok) throw 0;
-    const doc = await r.json();
-    if (RD.open && RD.path === path) rdRender(doc);
-  } catch(e){
-    if (RD.open && RD.path === path)
-      $("rdbody").innerHTML = `<div class="rdmeta">could not load this book's entry.</div>`;
+    if (r.ok) doc = await r.json();
+    else fail = "HTTP " + r.status;
+  } catch(e){ fail = "server unreachable"; }
+  if (!RD.open || RD.path !== path) return;
+  if (doc){
+    try { rdRender(doc); return; }
+    catch(e){ fail = "render error"; }
   }
+  if (!fail) fail = "server unreachable";
+  $("rdbody").innerHTML =
+    `<div class="rdmeta">could not load this book's entry (${fail}).</div>
+     <div class="rdacts"><button class="rdact" data-act="rdretry"
+       title="fetch this entry again">retry</button></div>`;
 }
+function rdRetry(){ if (RD.anchor) rdOpen(RD.anchor); }
 async function rdReload(){
   if (!RD.open || !RD.path) return;
   try {
@@ -419,6 +427,7 @@ document.addEventListener("click", e => {
       toast(r.ok ? "Revealing in Finder…" : "Could not reveal file"));
   else if (act === "rdcopy") rdCopy();
   else if (act === "rdjump") rdJump();
+  else if (act === "rdretry") rdRetry();
   else if (act === "rdadd") rdStartAdd(el);
   else if (act === "rduntag")
     rdPostJson("/api/books/manual-tags/remove", {rel_path: RD.path, tag: el.dataset.tag})
