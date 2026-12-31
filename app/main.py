@@ -130,9 +130,16 @@ def startup():
         except Exception:
             pass
 
+    def backfill_plan_meta():
+        try:
+            store.backfill_plan_meta_from_searches()
+        except Exception:
+            pass
+
     threading.Thread(target=backfill_book_tags, daemon=True).start()
     threading.Thread(target=backfill_book_meta, daemon=True).start()
     threading.Thread(target=refresh_vocab_and_topic_backfill, daemon=True).start()
+    threading.Thread(target=backfill_plan_meta, daemon=True).start()
 
     def idle_watcher():
         """When the library has pending books and no run is active, start one;
@@ -825,9 +832,12 @@ def library_page():
 
 @app.get("/api/documents")
 def documents(page: int = Query(0, ge=0), ppage: int = Query(0, ge=0),
-              per_page: int = Query(10, ge=1, le=100), q: str = Query("")):
+              per_page: int = Query(10, ge=1, le=100), q: str = Query(""),
+              rel: str = Query("")):
     """Ingested and pending documents, both paginated. Keywords: all must
-    match the title (ingested) or the path (pending)."""
+    match the title (ingested) or the path (pending). `rel` bypasses the
+    keyword search and returns exactly one indexed document (the drawer's
+    "show in library" deep link)."""
     diff = compute_diff() if BOOKS_DIR.exists() else {"new": [], "changed": [], "missing": [], "moved": []}
     prios = store.queue_priorities()
     hot = sorted((p for p in prios if prios[p][0] > 0),
@@ -858,8 +868,15 @@ def documents(page: int = Query(0, ge=0), ppage: int = Query(0, ge=0),
     p_total = len(pending)
     pending = pending[ppage * per_page:(ppage + 1) * per_page]
 
+    if rel:
+        doc = store.get_document(rel)
+        ingested = {"total": 1 if doc else 0, "page": 0, "per_page": per_page,
+                    "docs": [doc] if doc else []}
+    else:
+        ingested = store.list_documents_paged(page=page, per_page=per_page, q=q)
+
     return {
-        "ingested": store.list_documents_paged(page=page, per_page=per_page, q=q),
+        "ingested": ingested,
         "pending": {"total": p_total, "page": ppage, "per_page": per_page,
                     "items": pending},
     }

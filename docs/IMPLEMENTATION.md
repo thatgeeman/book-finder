@@ -351,7 +351,13 @@ Every retrieved chapter gets one continuous reference number. The same
 numbers are cited by the synthesizer, rendered as anchor links in the
 plan HTML, attached to the result cards below (a `via <concept>` tag marks
 chapters that came from the planner rather than the plain search), and
-stored in `plan_meta` so cached replays keep working links. Clicking a
+stored in `plan_meta` so cached replays keep working links. Both plan paths
+store the refs: the agentic synthesizer writes them directly, and the
+single-pass fallback writes them through the same numbering formatter its
+prose used; plans stored before that change are backfilled at startup from
+the stored search of the same query and index size (guarded on the recorded
+`num_refs`), and the JSONL history importer carries `plan_meta`,
+`chunks_count` and `topics`, repairing rows imported before it did. Clicking a
 citation opens a side drawer with the book's library entry (same row shape
 as `/api/documents`, via the read-only `GET /api/books/entry`), this
 reference's detail (chapter, pages, snippet), tag management and

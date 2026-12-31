@@ -144,7 +144,7 @@
   .rdchip { font-size: 11px; background: #16324a; color: #8fc1ff; border-radius: 10px; padding: 1px 8px; }
   .rdchip.manual { background: #14352a; color: #7fd8a8; display: inline-flex; gap: 4px; align-items: center; }
   .rdchip .x { visibility: hidden; cursor: pointer; color: #ffb3b3; font-weight: 700; }
-  .rdchip.manual:hover .x { visibility: visible; }
+  .rdchip:hover .x { visibility: visible; }
   .rdchip.add { background: none; color: var(--dim); border: 1px dashed var(--border); cursor: pointer; }
   .rdchip.add:hover { border-color: var(--accent2); color: var(--accent2); }
   .rdinput { font-size: 12px; background: var(--panel2); border: 1px solid var(--accent);
@@ -222,7 +222,30 @@
 
 <script>
 const $ = id => document.getElementById(id);
-const TOKEN = (document.querySelector('meta[name=bf-token]') || {}).content || "";
+let TOKEN = (document.querySelector('meta[name=bf-token]') || {}).content || "";
+// server restarts rotate the session token; a tab left open across a restart
+// would 403 on every mutation (GETs keep working, which looks like "read-only
+// mode"), so refresh the token from a fresh page fetch and retry the POST once
+{
+  const of = window.fetch.bind(window);
+  window.fetch = async function(input, init){
+    const r = await of(input, init);
+    const method = ((init && init.method) || "").toUpperCase();
+    if (r.status === 403 && method === "POST"){
+      try {
+        const html = await of("/").then(x => x.text());
+        const m = html.match(/bf-token" content="([^"]+)"/);
+        if (m){
+          TOKEN = m[1];
+          const h = new Headers((init && init.headers) || {});
+          h.set("X-Book-Finder-Token", TOKEN);
+          return await of(input, Object.assign({}, init, {headers: h}));
+        }
+      } catch(e){}
+    }
+    return r;
+  };
+}
 const post = (url) => fetch(url, {method: "POST", headers: {"X-Book-Finder-Token": TOKEN}});
 let pollTimer = null;
 
@@ -606,7 +629,9 @@ async function rdReload(){
 }
 function rdRender(doc){
   const ref = RD.ref;
-  const chips = (doc.tags||[]).map(t => `<span class="rdchip">${esc(t)}</span>`).join("");
+  const chips = (doc.tags||[]).map(t =>
+    `<span class="rdchip" title="auto topic tag">${esc(t)}<span class="x" title="remove tag"
+      data-act="rduntagauto" data-tag="${esc(t)}">×</span></span>`).join("");
   const manual = (doc.manual_tags||[]).map(t =>
     `<span class="rdchip manual" title="your tag">${esc(t)}<span class="x" title="remove your tag"
       data-act="rduntag" data-tag="${esc(t)}">×</span></span>`).join("");
@@ -625,6 +650,7 @@ function rdRender(doc){
     <div class="rdacts">
       <button class="rdact" data-act="rdreveal" title="Show the file in Finder">open location</button>
       <button class="rdact" data-act="rdcopy" title="Copy the file path">copy path</button>
+      <button class="rdact" data-act="rdlib" title="Open this book in the library page">show in library</button>
       ${RD.n && document.getElementById("bfref-" + RD.n)
         ? `<button class="rdact" data-act="rdjump" title="Jump to the cited passage">show passage</button>` : ""}
     </div>
@@ -689,6 +715,11 @@ document.addEventListener("click", e => {
   else if (act === "rdjump") rdJump();
   else if (act === "rdretry") rdRetry();
   else if (act === "rdadd") rdStartAdd(el);
+  else if (act === "rduntagauto")
+    rdPostJson("/api/books/tags/remove", {rel_path: RD.path, tag: el.dataset.tag})
+      .then(r => { if (r.ok) rdReload(); });
+  else if (act === "rdlib")
+    window.location.href = "/library?rel=" + encodeURIComponent(RD.path);
   else if (act === "rduntag")
     rdPostJson("/api/books/manual-tags/remove", {rel_path: RD.path, tag: el.dataset.tag})
       .then(r => { if (r.ok) rdReload(); });

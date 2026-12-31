@@ -65,6 +65,7 @@
           border-radius: 6px; padding: 2px 10px; font-size: 12px; cursor: pointer; }
   .prio:hover { border-color: var(--warn); color: var(--warn); }
   .prio.on { border-color: var(--warn); color: var(--warn); font-weight: 700; }
+  .row.flash { border-color: var(--accent2); background: rgba(76, 195, 138, .10); }
   .count { color: #0b1220; background: var(--accent2); border-radius: 10px;
            font-size: 11px; padding: 1px 8px; font-weight: 600; }
   .count.pending { background: var(--warn); }
@@ -79,6 +80,7 @@
   <h1><a href="/">book-finder</a> · library</h1>
   <div class="sub" id="statsline"></div>
   <input id="filter" placeholder="search keywords in titles…">
+  <div class="sub" id="relbar" style="display:none"></div>
 
   <details id="proc" open>
     <summary><h2 style="display:inline">processing now — <span id="procsum"></span></h2></summary>
@@ -110,7 +112,30 @@
 
 <script>
 const $ = id => document.getElementById(id);
-const TOKEN = (document.querySelector('meta[name=bf-token]') || {}).content || "";
+let TOKEN = (document.querySelector('meta[name=bf-token]') || {}).content || "";
+// server restarts rotate the session token; a tab left open across a restart
+// would 403 on every mutation (GETs keep working, which looks like "read-only
+// mode"), so refresh the token from a fresh page fetch and retry the POST once
+{
+  const of = window.fetch.bind(window);
+  window.fetch = async function(input, init){
+    const r = await of(input, init);
+    const method = ((init && init.method) || "").toUpperCase();
+    if (r.status === 403 && method === "POST"){
+      try {
+        const html = await of("/").then(x => x.text());
+        const m = html.match(/bf-token" content="([^"]+)"/);
+        if (m){
+          TOKEN = m[1];
+          const h = new Headers((init && init.headers) || {});
+          h.set("X-Book-Finder-Token", TOKEN);
+          return await of(input, Object.assign({}, init, {headers: h}));
+        }
+      } catch(e){}
+    }
+    return r;
+  };
+}
 const post = url => fetch(url, {method: "POST", headers: {"X-Book-Finder-Token": TOKEN}});
 const postJson = (url, body) => fetch(url, {method: "POST",
   headers: {"Content-Type": "application/json", "X-Book-Finder-Token": TOKEN},
@@ -119,6 +144,7 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;
 function toast(msg){ const t=$("toast"); t.textContent=msg; t.style.display="block";
   clearTimeout(toast._h); toast._h=setTimeout(()=>t.style.display="none", 3000); }
 let page = 0, total = 0, q = "", ppage = 0, ptotal = 0;
+let REL = new URLSearchParams(location.search).get("rel") || "";
 const PER = 10;
 
 function rowPending(p, i){
@@ -152,7 +178,7 @@ function rowDoc(d){
     ? `<button class="prio" title="queue a retry at the front of the ingest queue"
         data-act="retry" data-path="${esc(d.rel_path)}">↻ retry</button>` : "";
   const note = d.note ? `<span class="meta" style="color:var(--warn)">${esc(d.note)}</span>` : "";
-  return `<div class="row">
+  return `<div class="row" data-rel="${esc(d.rel_path)}">
     <span class="t">${esc(d.title)}</span><span class="fmt">${d.format}</span>${state}${retry}
     <span class="meta">${esc((d.authors||"").slice(0,60))}</span>
     <span class="meta">${d.chunks} chunks</span>${chips}${manual}
@@ -270,7 +296,8 @@ async function refreshProcessing(){
 setInterval(refreshProcessing, 2000);
 
 async function loadPage(){
-  const url = `/api/documents?page=${page}&ppage=${ppage}&per_page=${PER}&q=${encodeURIComponent(q)}`;
+  const url = `/api/documents?page=${page}&ppage=${ppage}&per_page=${PER}` +
+    `&q=${encodeURIComponent(q)}&rel=${encodeURIComponent(REL)}`;
   const d = await (await fetch(url)).json();
   total = d.ingested.total;
   ptotal = d.pending.total;
@@ -281,6 +308,14 @@ async function loadPage(){
     : `<div class="sub">${q ? `no pending files match "${esc(q)}"` : "nothing pending — everything on disk is ingested."}</div>`;
   $("ingested").innerHTML = d.ingested.docs.length ? d.ingested.docs.map(rowDoc).join("")
    : `<div class="sub">no documents match "${esc(q)}".</div>`;
+  if (REL){
+    const rowEl = [...document.querySelectorAll("#ingested .row")]
+      .find(r => r.dataset.rel === REL);
+    if (rowEl){
+      rowEl.scrollIntoView({block: "center"});
+      rowEl.classList.add("flash");
+    }
+  }
   const pages = Math.max(1, Math.ceil(total / PER));
   $("pg").textContent = total ? `page ${page+1} of ${pages}` : "";
   $("prev").disabled = page === 0;
@@ -294,8 +329,17 @@ async function loadPage(){
 let debounce = null;
 $("filter").addEventListener("input", () => {
   clearTimeout(debounce);
-  debounce = setTimeout(() => { q = $("filter").value.trim(); page = 0; ppage = 0; loadPage(); }, 250);
+  debounce = setTimeout(() => {
+    q = $("filter").value.trim();
+    if (REL){ REL = ""; $("relbar").style.display = "none"; }
+    page = 0; ppage = 0; loadPage();
+  }, 250);
 });
+if (REL){
+  $("relbar").style.display = "block";
+  $("relbar").innerHTML =
+    `showing one entry — <a href="/library" title="leave the single-entry view">show the full library</a>`;
+}
 loadPage();
 </script>
 </body>
