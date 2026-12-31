@@ -43,11 +43,13 @@
   .plan.md li { margin: 2px 0; }
   details.pcard summary { cursor: pointer; list-style: none; }
   details.pcard summary::-webkit-details-marker { display: none; }
-  details.pcard summary::before { content: "▸"; color: var(--dim); font-size: 12px; margin-right: 6px; }
-  details.pcard[open] summary::before { content: "▾"; }
+  details.pcard summary { cursor: pointer; list-style: none; }
+  details.pcard summary::-webkit-details-marker { display: none; }
   details.pcard summary:hover .q { color: var(--accent); }
   details.rsl { margin-top: 8px; font-size: 13px; color: var(--dim); }
-  details.rsl summary { cursor: pointer; color: var(--accent); font-size: 12.5px; }
+  details.rsl summary { cursor: pointer; color: var(--accent); font-size: 12.5px;
+    list-style: none; }
+  details.rsl summary::-webkit-details-marker { display: none; }
   .chrow { padding: 6px 0 4px; border-top: 1px dashed var(--border); }
   .chrow .c { color: var(--accent); }
   .chrow .b { color: var(--text); font-weight: 600; }

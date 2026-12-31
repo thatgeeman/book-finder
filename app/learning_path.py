@@ -14,37 +14,17 @@ synthesizer is told so rather than forcing a bad recommendation.
 """
 from __future__ import annotations
 
-import threading
 import time
 
 from . import config
 from . import llm
+from . import progress
 from .search import CHUNK_POOL, is_boilerplate, search
 
 MAX_CONCEPTS = 7
 
-# Live progress for the UI while a path is being built. Keyed by a per-request
-# token so concurrent builds never clobber each other's active flag; the UI
-# shows the most recent build.
-_ACTIVE: dict[float, list] = {}  # token (start time) -> [stage, query]
-_ACTIVE_LOCK = threading.Lock()
-
-
-def _set_stage(token: float, stage: str) -> None:
-    with _ACTIVE_LOCK:
-        if token in _ACTIVE:
-            _ACTIVE[token][0] = stage
-
-
-def get_status() -> dict:
-    with _ACTIVE_LOCK:
-        tokens = sorted(_ACTIVE)
-        if not tokens:
-            return {"active": False, "stage": "", "query": "", "started_at": 0.0}
-        token = tokens[-1]
-        stage, query = _ACTIVE[token]
-        return {"active": True, "stage": stage, "query": query,
-                "started_at": token, "elapsed_s": round(time.time() - token, 1)}
+# Live progress for the UI lives in app/progress.py (stages + rolling ETA);
+# this module only marks its own stages via progress.stage().
 
 
 def _topo_order(concepts: list[dict]) -> list[dict]:
@@ -92,13 +72,7 @@ def build_learning_path(query: str, k_per_concept: int | None = None,
     import datetime as _dt
 
     t0 = time.time()
-    with _ACTIVE_LOCK:
-        _ACTIVE[t0] = ["planning prerequisite concepts", query]
-    try:
-        result = _build(query, k_per_concept, max_concepts, chunks_count, t0, filters)
-    finally:
-        with _ACTIVE_LOCK:
-            _ACTIVE.pop(t0, None)
+    result = _build(query, k_per_concept, max_concepts, chunks_count, filters)
     result["plan_ms"] = round((time.time() - t0) * 1000)
     # record the total pipeline elapsed time alongside the per-call logs
     llm._log({
@@ -115,19 +89,21 @@ def build_learning_path(query: str, k_per_concept: int | None = None,
 
 
 def _build(query: str, k_per_concept: int | None, max_concepts: int,
-           chunks_count: int | None, token: float,
-           filters: dict | None = None) -> dict:
-    meta = llm.plan_concepts(query)
+           chunks_count: int | None, filters: dict | None = None) -> dict:
+    with progress.stage("planning prerequisite concepts", "plan"):
+        meta = llm.plan_concepts(query)
     # validate the dependency graph before trusting the planner's ordering
-    concepts = _topo_order(meta.get("concepts", [])[:max_concepts])
+    with progress.stage("validating concept graph", "validate"):
+        concepts = _topo_order(meta.get("concepts", [])[:max_concepts])
 
     per_concept = []
     seen: set = set()
     n = len(concepts)
     for ci, c in enumerate(concepts):
-        _set_stage(token, f"retrieving chapters ({ci + 1}/{n}): {c['concept']}")
-        res = search(c["concept"], k=k_per_concept or CHUNK_POOL,
-                     filters=filters)
+        with progress.stage(f"retrieving chapters ({ci + 1}/{n}): "
+                            f"{c['concept']}", "retrieve"):
+            res = search(c["concept"], k=k_per_concept or CHUNK_POOL,
+                         filters=filters, track=False)
         chapters = []
         for g in res.get("groups", []):
             for ch in g.get("chapters", []):
@@ -164,10 +140,10 @@ def _build(query: str, k_per_concept: int | None, max_concepts: int,
     # numbers are cited by the synthesizer and shown on the UI result blocks
     refs = _assign_refs(per_concept)
 
-    _set_stage(token, "synthesizing reading path")
-    # scope-filtered runs must not write into the unscoped plan cache
-    plan = llm.synthesize_path(query, meta, per_concept, chunks_count=chunks_count,
-                               persist=not filters)
+    with progress.stage("synthesizing reading path", "synthesize"):
+        # scope-filtered runs must not write into the unscoped plan cache
+        plan = llm.synthesize_path(query, meta, per_concept, chunks_count=chunks_count,
+                                   persist=not filters)
     return {"plan": plan, "meta": meta, "per_concept": per_concept, "refs": refs}
 
 
@@ -200,19 +176,17 @@ def enhance_from_results(query: str, results: dict,
     synthesis then runs over those references and the plan lands in the AI
     plans history."""
     t0 = time.time()
-    with _ACTIVE_LOCK:
-        _ACTIVE[t0] = ["planning prerequisite concepts", query]
+    progress.begin(query, "enhance")
     try:
-        result = _enhance(query, results, chunks_count, k_per_concept, t0)
+        result = _enhance(query, results, chunks_count, k_per_concept)
     finally:
-        with _ACTIVE_LOCK:
-            _ACTIVE.pop(t0, None)
-    result["plan_ms"] = round((time.time() - t0) * 1000)
+        result["plan_ms"] = round((time.time() - t0) * 1000)
+        progress.end()
     return result
 
 
 def _enhance(query: str, results: dict, chunks_count: int | None,
-             k: int, token: float) -> dict:
+             k: int) -> dict:
     meta = llm.plan_concepts(query)
     concepts = _topo_order(meta.get("concepts", [])[:MAX_CONCEPTS])
 
@@ -240,11 +214,11 @@ def _enhance(query: str, results: dict, chunks_count: int | None,
 
     from .ingest import embed_query
 
-    _set_stage(token, "matching stored chapters to concepts")
-    concept_vecs = np.stack([embed_query(c["concept"]) for c in concepts])
-    # embed via the query-path model (its own session, LRU-cached) so we never
-    # share the ingest embedders' non-thread-safe sessions
-    snip_vecs = np.stack([embed_query(p["snippet"] or " ") for p in pool])
+    with progress.stage("matching stored chapters to concepts", "match"):
+        concept_vecs = np.stack([embed_query(c["concept"]) for c in concepts])
+        # embed via the query-path model (its own session, LRU-cached) so we
+        # never share the ingest embedders' non-thread-safe sessions
+        snip_vecs = np.stack([embed_query(p["snippet"] or " ") for p in pool])
 
     per_concept = []
     used: set = set()
@@ -266,6 +240,6 @@ def _enhance(query: str, results: dict, chunks_count: int | None,
         })
 
     refs = _assign_refs(per_concept)
-    _set_stage(token, "synthesizing reading path")
-    plan = llm.synthesize_path(query, meta, per_concept, chunks_count=chunks_count)
+    with progress.stage("synthesizing reading path", "synthesize"):
+        plan = llm.synthesize_path(query, meta, per_concept, chunks_count=chunks_count)
     return {"plan": plan, "meta": meta, "per_concept": per_concept, "refs": refs}

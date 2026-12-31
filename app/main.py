@@ -14,6 +14,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
 from fastapi.staticfiles import StaticFiles
 
 from . import store
+from . import progress
 from .config import (
     ALLOW_REMOTE,
     BOOKS_DIR,
@@ -480,6 +481,17 @@ def _build_filters(year_from, year_to, types, themes, code) -> dict | None:
 
 def run_search(q: str, k: int, llm: bool, refresh: bool,
                filters: dict | None) -> dict:
+    """Search (+ optional plan) wrapped in a live progress window so the UI
+    can show what the app is doing right now and an ETA."""
+    progress.begin(q, "agentic" if llm else "plain")
+    try:
+        return _run_search(q, k, llm, refresh, filters)
+    finally:
+        progress.end()
+
+
+def _run_search(q: str, k: int, llm: bool, refresh: bool,
+                filters: dict | None) -> dict:
     from .config import LLM_MODEL
 
     qn = store.normalize_query(q)
@@ -532,6 +544,7 @@ def run_search(q: str, k: int, llm: bool, refresh: bool,
                 # agentic synthesis failed; degrade to single-pass synthesis
                 # over the plain search results rather than showing nothing
                 from .llm import reading_plan
+                progress.set_shape("single")
                 plan = reading_plan(q, out["groups"], chunks_now,
                                     topics=out.get("topics", []))
                 refs = []  # single-pass numbering does not match the groups
@@ -749,10 +762,9 @@ def searches(page: int = Query(0, ge=0), per_page: int = Query(5, ge=1, le=50),
 
 @app.get("/api/plan_status")
 def plan_status():
-    """Live progress of the agentic learning-path build (stage + elapsed)."""
-    from .learning_path import get_status
-
-    return get_status()
+    """Live progress of the current search/plan request: stage, elapsed,
+    ETA from rolling stage averages, and the completed-stage trail."""
+    return progress.get_status()
 
 
 @app.post("/api/history/enhance", dependencies=[Depends(require_token)])
