@@ -420,6 +420,42 @@ def save_plan(entry: dict) -> None:
         )
 
 
+def backfill_plan_meta_from_searches() -> int:
+    """Plans stored without plan_meta.refs — single-pass fallback plans
+    written before refs were recorded — get their reference list reconstructed
+    from the stored search of the same query and index size. The numbering is
+    re-derived with the same formatter the plan prose used and the row is
+    skipped when it does not reproduce the recorded num_refs (index or k
+    changed since), so a wrong book can never be linked."""
+    from .llm import _format_references
+
+    done = 0
+    with connect() as conn:
+        rows = conn.execute(
+            """SELECT id, query, num_refs, chunks_count FROM plans
+               WHERE ok=1 AND plan IS NOT NULL AND plan_meta IS NULL
+                 AND num_refs > 0""").fetchall()
+        for r in rows:
+            s = conn.execute(
+                """SELECT results FROM searches
+                   WHERE query_norm=? AND (chunks_searched=? OR chunks_searched IS NULL)
+                   ORDER BY ts DESC LIMIT 1""",
+                (normalize_query(r["query"]), r["chunks_count"])).fetchone()
+            if not s:
+                continue
+            try:
+                groups = (json.loads(s["results"]) or {}).get("groups") or []
+            except ValueError:
+                continue
+            _text, n, refs = _format_references(groups)
+            if n != r["num_refs"] or not refs:
+                continue
+            conn.execute("UPDATE plans SET plan_meta=? WHERE id=?",
+                         (json.dumps({"refs": refs}, ensure_ascii=False), r["id"]))
+            done += 1
+    return done
+
+
 def find_plan(query_norm: str, model: str, chunks_count: int) -> dict | None:
     """Newest successful plan for the same normalized query, model, and index
     size. The index-size guard means a plan is never reused after books were
@@ -618,37 +654,58 @@ def list_searches(page: int = 0, per_page: int = 5, tag: str = "") -> dict:
 
 def backfill_plans_from_jsonl(jsonl_path) -> int:
     """Import plan calls logged before the plans table existed (dedupe by
-    ts+query+model). Returns the number imported."""
+    ts+query+model). Rows already imported by an older column set (no
+    plan_meta/chunks_count/topics) are repaired from the log instead of
+    skipped, so history linkification does not depend on when a plan ran.
+    Returns the number imported."""
     path = Path(jsonl_path)
     if not path.exists():
         return 0
     imported = 0
     with connect() as conn:
         known = {
-            (r["ts"], r["query"], r["model"])
-            for r in conn.execute("SELECT ts, query, model FROM plans").fetchall()
+            (r["ts"], r["query"], r["model"]): r["id"]
+            for r in conn.execute("SELECT id, ts, query, model FROM plans").fetchall()
         }
         rows = []
+        repairs = []
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             try:
                 e = json.loads(line)
             except ValueError:
                 continue
             key = (e.get("ts", ""), e.get("query", ""), e.get("model", ""))
-            if key in known or not key[0]:
+            if not key[0]:
+                continue
+            meta = (json.dumps(e["plan_meta"], ensure_ascii=False)
+                    if e.get("plan_meta") else None)
+            chunks = e.get("chunks_count")
+            topics = json.dumps(e.get("topics") or []) if e.get("topics") else None
+            if key in known:
+                if meta:
+                    repairs.append((meta, chunks, topics, known[key]))
                 continue
             rows.append((
                 e.get("ts", ""), e.get("base_url", ""), e.get("model", ""),
                 e.get("query", ""), e.get("num_refs", 0), e.get("user_message", ""),
                 e.get("plan"), 1 if e.get("ok") else 0, e.get("latency_ms"),
                 e.get("error"), json.dumps(e.get("usage")) if e.get("usage") else None,
+                chunks, topics, meta,
             ))
         conn.executemany(
             """INSERT INTO plans(ts, base_url, model, query, num_refs, user_message,
-                                 plan, ok, latency_ms, error, usage)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                                 plan, ok, latency_ms, error, usage,
+                                 chunks_count, topics, plan_meta)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             rows,
         )
+        for meta, chunks, topics, pid in repairs:
+            conn.execute(
+                """UPDATE plans SET plan_meta=?,
+                       chunks_count=COALESCE(chunks_count, ?),
+                       topics=COALESCE(topics, ?)
+                   WHERE id=?""",
+                (meta, chunks, topics, pid))
         imported = len(rows)
     return imported
 

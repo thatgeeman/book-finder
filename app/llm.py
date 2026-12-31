@@ -76,10 +76,13 @@ def llm_available() -> dict:
     return _cache
 
 
-def _format_references(groups: list[dict]) -> tuple[str, int]:
+def _format_references(groups: list[dict]) -> tuple[str, int, list[dict]]:
     """Excerpts grouped under book banners; chapters keep one continuous
-    numbering [n] across groups so citations stay unambiguous."""
+    numbering [n] across groups so citations stay unambiguous. Also returns
+    the machine-readable refs under the same numbering, so stored plans can
+    linkify their [n] citations in history."""
     parts: list[str] = []
+    refs: list[dict] = []
     n = 0
     for g in groups[:6]:
         banner = f"=== Book: \"{g['book_title']}\""
@@ -97,8 +100,16 @@ def _format_references(groups: list[dict]) -> tuple[str, int]:
             chapters.append(
                 f"[{n}] Chapter: \"{c['chapter']}\"{pages}\n    Excerpt: {c['snippet'][:500]}"
             )
+            refs.append({
+                "n": n, "book_id": g.get("book_id"),
+                "book_title": g.get("book_title"), "authors": g.get("authors"),
+                "format": g.get("format"), "rel_path": g.get("rel_path"),
+                "chapter": c.get("chapter"), "page_start": c.get("page_start"),
+                "page_end": c.get("page_end"),
+                "snippet": (c.get("snippet") or "")[:300],
+            })
         parts.append(banner + "\n" + "\n".join(chapters))
-    return "\n\n".join(parts), n
+    return "\n\n".join(parts), n, refs
 
 
 def _count_chapters(groups: list[dict]) -> int:
@@ -128,7 +139,7 @@ def _log(entry: dict, persist: bool = True) -> None:
 def reading_plan(query: str, groups: list[dict], chunks_count: int | None = None,
                  topics: list[str] | None = None) -> str | None:
     system = load_system_prompt()
-    refs_text, num_refs = _format_references(groups)
+    refs_text, num_refs, refs = _format_references(groups)
     user = f"Topic: {query}\n\nReferences, grouped by book:\n\n{refs_text}"
     messages = [
         {"role": "system", "content": system},
@@ -143,6 +154,9 @@ def reading_plan(query: str, groups: list[dict], chunks_count: int | None = None
         "chunks_count": chunks_count,
         "topics": topics or [],
         "user_message": user,
+        # single-pass plans cite [n] the same way the agentic ones do; store
+        # the refs so history can linkify them (and the drawer can open them)
+        "plan_meta": {"refs": refs},
     }
     t0 = time.time()
     try:

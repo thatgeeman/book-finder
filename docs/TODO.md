@@ -61,6 +61,14 @@ to **Done** as they land; keep this file current with the code.
 
 ## Done
 
+- [x] Plan citations linkify on both plan paths: single-pass fallback plans
+      now store `plan_meta.refs` (same numbering as their prose, via the
+      shared `_format_references`), a startup backfill reconstructs refs for
+      previously stored single-pass plans from the stored search of the same
+      query + index size (skipped when the re-derived numbering does not
+      reproduce the recorded `num_refs`, so a wrong book is never linked),
+      and the JSONL history importer now carries `plan_meta`/`chunks_count`/
+      `topics` and repairs rows imported without them
 - [x] Reference drawer: `[n]` citations (live plan, history plans, stored
       chapter rows) open the book's library card on the side — entry row +
       this-reference detail + tags + open location / copy path; "show

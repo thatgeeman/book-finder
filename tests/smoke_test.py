@@ -179,6 +179,63 @@ def main():
     check("entry row shape", bool(doc) and doc["chunks"] > 0 and doc["manual_tags"] == [])
     check("unknown entry -> None", store.get_document("nope.pdf") is None)
 
+    print("10. plan_meta backfill from stored searches")
+    chunks = store.chunk_count()
+    bq = "smoke backfill probe query"
+    groups = [{"book_id": 1, "book_title": "Zz Regression Probe", "authors": "Probe",
+               "format": "pdf", "rel_path": probe_rel,
+               "chapters": [{"chapter": "Pages 1", "page_start": 1,
+                             "page_end": 2, "snippet": "zzqwyblor"}]}]
+    store.upsert_search(bq, 5, 1.0, chunks, {"groups": groups}, topics=[])
+    store.save_plan({"ts": "2026-01-01T00:00:00+00:00", "base_url": "", "model": "m",
+                     "query": bq, "num_refs": 1, "ok": True, "plan": "[1] hello",
+                     "chunks_count": chunks})
+    store.backfill_plan_meta_from_searches()
+    with store.connect() as conn:
+        row = conn.execute("SELECT plan_meta FROM plans WHERE query=?", (bq,)).fetchone()
+    meta = json.loads(row["plan_meta"]) if row and row["plan_meta"] else {}
+    check("backfill reconstructs refs",
+          (meta.get("refs") or [{}])[0].get("rel_path") == probe_rel,
+          json.dumps(meta)[:120])
+
+    bq2 = "smoke backfill mismatch query"
+    groups2 = [{"book_id": 1, "book_title": "Zz Regression Probe", "authors": "",
+                "format": "pdf", "rel_path": probe_rel,
+                "chapters": [{"chapter": f"Pages {i}", "page_start": i,
+                              "snippet": "x"} for i in (1, 2, 3)]}]
+    store.upsert_search(bq2, 5, 1.0, chunks, {"groups": groups2}, topics=[])
+    store.save_plan({"ts": "2026-01-01T00:00:01+00:00", "base_url": "", "model": "m",
+                     "query": bq2, "num_refs": 1, "ok": True, "plan": "[1] x",
+                     "chunks_count": chunks})
+    store.backfill_plan_meta_from_searches()
+    with store.connect() as conn:
+        row2 = conn.execute("SELECT plan_meta FROM plans WHERE query=?", (bq2,)).fetchone()
+    check("num_refs mismatch skipped", row2["plan_meta"] is None)
+
+    bq3 = "smoke jsonl repair query"
+    store.save_plan({"ts": "2026-01-01T00:00:02+00:00", "base_url": "", "model": "m",
+                     "query": bq3, "num_refs": 1, "ok": True, "plan": "[1] j",
+                     "chunks_count": None})
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False) as fh:
+        fh.write(json.dumps({
+            "ts": "2026-01-01T00:00:02+00:00", "base_url": "", "model": "m",
+            "query": bq3, "num_refs": 1, "ok": True, "plan": "[1] j",
+            "chunks_count": chunks,
+            "plan_meta": {"refs": [{"n": 1, "rel_path": probe_rel,
+                                    "chapter": "Pages 1", "snippet": "zzqwyblor"}]},
+        }) + "\n")
+        jl = fh.name
+    store.backfill_plans_from_jsonl(jl)
+    os.unlink(jl)
+    with store.connect() as conn:
+        row3 = conn.execute("SELECT plan_meta, chunks_count FROM plans WHERE query=?",
+                            (bq3,)).fetchone()
+    meta3 = json.loads(row3["plan_meta"]) if row3["plan_meta"] else {}
+    check("jsonl import repairs missing meta",
+          (meta3.get("refs") or [{}])[0].get("rel_path") == probe_rel
+          and row3["chunks_count"] == chunks, json.dumps(meta3)[:120])
+
     print()
     if FAILURES:
         print(f"FAILED: {len(FAILURES)} checks: {FAILURES}")
