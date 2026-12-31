@@ -155,6 +155,8 @@ function rowPending(p, i){
     <span class="state ${p.state}">${p.state}</span>
     ${p.prio_rank != null ? `<span class="meta">#${p.prio_rank+1} in prio queue</span>` : ""}
     ${p.prio_rank == null && p.warm_rank != null ? `<span class="meta">front of standard queue</span>` : ""}
+    <button class="rowbtn" title="Copy the file path"
+      data-act="copy" data-path="${esc(p.rel_path)}">copy path</button>
     <span class="path">${esc(p.rel_path)}</span></div>`;
 }
 async function togglePrio(rel, wasPrio){
@@ -186,6 +188,8 @@ function rowDoc(d){
       data-act="addtag" data-path="${esc(d.rel_path)}">＋ tag</button>
     <button class="rowbtn" title="Show the file in Finder"
       data-act="reveal" data-path="${esc(d.rel_path)}">open location</button>
+    <button class="rowbtn" title="Copy the file path"
+      data-act="copy" data-path="${esc(d.rel_path)}">copy path</button>
     ${note}
     <span class="path">${esc(d.rel_path)}</span></div>`;
 }
@@ -219,6 +223,16 @@ async function removeManualTag(ev, relPath, tag, el){
 async function revealFile(rel){
   const r = await post(`/api/reveal?path=${encodeURIComponent(rel)}`);
   toast(r.ok ? "Revealing in Finder…" : "Could not reveal file");
+}
+let BF_BASE;
+async function copyPath(rel){
+  if (BF_BASE === undefined){
+    try { BF_BASE = (await (await fetch("/api/status")).json()).books_dir.replace(/\/$/, ""); }
+    catch(e){ BF_BASE = ""; }
+  }
+  const full = BF_BASE ? BF_BASE + "/" + rel : rel;
+  try { await navigator.clipboard.writeText(full); toast("Path copied to clipboard"); }
+  catch(e){ toast("Clipboard blocked — copy the path from the row"); }
 }
 // inline "＋ tag" flow: the button turns into an input; Enter saves, Esc cancels
 function startAddTag(btn, relPath){
@@ -259,6 +273,7 @@ document.addEventListener("click", e => {
   else if (act === "untagmanual") removeManualTag(e, path, tag, el);
   else if (act === "addtag") startAddTag(el, path);
   else if (act === "reveal") revealFile(path);
+  else if (act === "copy") copyPath(path);
 });
 function go(dn){ const np = page + dn; if (np < 0 || np*PER >= total) return; page = np; loadPage(); }
 function pgo(dn){ const np = ppage + dn; if (np < 0 || np*PER >= ptotal) return; ppage = np; loadPage(); }
