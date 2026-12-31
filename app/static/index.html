@@ -42,7 +42,8 @@
   .topicsrow .tchip:hover .x { visibility: visible; }
   .topicsrow .tchip .x:hover { color: #ff6b6b; }
   #plan { background: var(--panel); border: 1px solid var(--accent2); border-radius: 10px;
-          padding: 14px 18px; margin-bottom: 18px; font-size: 14px; white-space: pre-wrap; }
+          padding: 14px 18px; margin-bottom: 18px; font-size: 14px; white-space: pre-wrap;
+          position: relative; }
   #plan h2 { font-size: 14px; color: var(--accent2); margin: 2px 0 8px; }
   .planhead { cursor: pointer; color: var(--accent2); font-size: 14px; user-select: none; }
   .planhead:hover { filter: brightness(1.2); }
@@ -86,9 +87,13 @@
     overflow-wrap: anywhere; font-weight: 400; }
   .card.flash { background: rgba(76, 195, 138, .12); border-color: var(--accent2); }
   .pdfbtn { background: var(--panel2); color: var(--text); border: 1px solid var(--border);
-            border-radius: 6px; padding: 3px 10px; cursor: pointer;
-            position: absolute; top: 10px; right: 14px; z-index: 5; }
+            border-radius: 6px; padding: 3px 10px; cursor: pointer; }
   .pdfbtn:hover { border-color: var(--accent); }
+  /* inline at the meta line by default; inside the plan box it anchors to
+     that box's top-right corner (plan is the positioning context) */
+  .metarow { display: flex; align-items: center; gap: 12px; }
+  .metarow .meta { flex: 1; }
+  #plan .pdfbtn { position: absolute; top: 10px; right: 14px; z-index: 5; }
   /* long single tokens (e.g. a 100-char word) must wrap, not overflow */
   .q, .gtitle, .chapter, .snippet, .gpath, .meta, #plantext, .planpath,
   .planknown { overflow-wrap: anywhere; }
@@ -200,7 +205,11 @@
     <label>themes <input id="fthemes" placeholder="comma, separated" style="width:150px"></label>
     <button id="sclear" type="button" title="Clear all scope filters">clear</button>
   </div>
-  <div class="meta" id="meta"></div>
+  <div id="metarow" class="metarow">
+    <div class="meta" id="meta"></div>
+    <button id="pdfbtn" class="pdfbtn" type="button" title="export a PDF report"
+            style="display:none">PDF</button>
+  </div>
   <div class="meta" id="planprog" style="display:none; margin-top:-4px; color:var(--accent)"></div>
   <div class="meta" id="rerunrow" style="display:none; margin-top:-6px">
     <a href="#" id="rerun" title="Recompute, bypassing caches">⌦ rerun search</a>
@@ -210,8 +219,6 @@
   <div id="resbox" style="position:relative">
     <div id="plan" style="display:none"></div>
     <div id="results"></div>
-    <button id="pdfbtn" class="pdfbtn" type="button" title="export a PDF report"
-            style="display:none">PDF</button>
   </div>
 </div>
 <div class="toast" id="toast"></div>
@@ -359,7 +366,11 @@ function render(data, q){
       `${data.plan_ms ? `<span class="meta" style="margin-left:8px">· took ${Math.round(data.plan_ms / 1000)}s</span>` : ""}</div>` +
       conceptsHtml + knownHtml +
       `<div id="plantext" class="${data.reading_plan_html ? "md" : ""}">${data.reading_plan_html || esc(data.reading_plan)}</div>`;
-  } else { $("plan").style.display = "none"; }
+    $("plan").appendChild($("pdfbtn"));
+  } else {
+    $("plan").style.display = "none";
+    $("metarow").appendChild($("pdfbtn"));
+  }
   if (!data.results.length){
     el.innerHTML = `<div class="empty">No matches yet. ${data.chunks_searched===0 ?
       'The library isn’t indexed — hit <b>resync</b> first.' : 'Try a different query.'}</div>`;
