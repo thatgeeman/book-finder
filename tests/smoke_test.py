@@ -163,6 +163,22 @@ def main():
           store.remove_book_manual_tag(probe_rel, "FLUX CAPACITOR") == [])
     check("removal persists", listed(probe_rel)["manual_tags"] == [])
 
+    print("9. reference drawer rendering")
+    from app.main import _linkify_refs
+    refs = [{"n": 1, "rel_path": probe_rel, "chapter": "Pages 1",
+             "page_start": 1, "page_end": 2, "snippet": "zzqwyblor <b>"}]
+    rendered = _linkify_refs("[1] hello", refs)
+    check("citation carries drawer data",
+          'data-act="ref"' in rendered and f'data-path="{probe_rel}"' in rendered
+          and "data-ref=" in rendered, rendered[:140])
+    check("snippet escaped inside data-ref", "&lt;b&gt;" in rendered)
+    plain = _linkify_refs("[1] hi", [{"n": 1}])
+    check("ref without path stays a plain anchor",
+          "data-act" not in plain and 'href="#bfref-1"' in plain)
+    doc = store.get_document(probe_rel)
+    check("entry row shape", bool(doc) and doc["chunks"] > 0 and doc["manual_tags"] == [])
+    check("unknown entry -> None", store.get_document("nope.pdf") is None)
+
     print()
     if FAILURES:
         print(f"FAILED: {len(FAILURES)} checks: {FAILURES}")

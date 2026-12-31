@@ -664,7 +664,7 @@ def list_plans(page: int = 0, per_page: int = 5, tag: str = "") -> dict:
     with connect() as conn:
         total = conn.execute(f"SELECT COUNT(*) c FROM plans {where}", args).fetchone()["c"]
         rows = conn.execute(
-            f"""SELECT id, ts, base_url, model, query, plan, latency_ms, topics
+            f"""SELECT id, ts, base_url, model, query, plan, latency_ms, topics, plan_meta
                 FROM plans {where} ORDER BY ts DESC LIMIT ? OFFSET ?""",
             args + [per_page, page * per_page],
         ).fetchall()
@@ -675,6 +675,10 @@ def list_plans(page: int = 0, per_page: int = 5, tag: str = "") -> dict:
             d["topics"] = json.loads(d["topics"]) if d.get("topics") else []
         except ValueError:
             d["topics"] = []
+        try:
+            d["plan_meta"] = json.loads(d["plan_meta"]) if d.get("plan_meta") else {}
+        except ValueError:
+            d["plan_meta"] = {}
         plans.append(d)
     return {"total": total, "page": page, "per_page": per_page, "plans": plans}
 
@@ -748,6 +752,16 @@ def dequeue(rel_path: str, conn=None) -> None:
         conn.execute("DELETE FROM queue WHERE rel_path=?", (rel_path,))
 
 
+def _parse_doc_tags(d: dict) -> dict:
+    """JSON tag columns -> python lists (NULL or garbage -> empty)."""
+    for col in ("tags", "manual_tags"):
+        try:
+            d[col] = json.loads(d[col]) if d.get(col) else []
+        except ValueError:
+            d[col] = []
+    return d
+
+
 def list_documents() -> list[dict]:
     with connect() as conn:
         rows = conn.execute(
@@ -756,18 +770,7 @@ def list_documents() -> list[dict]:
                FROM books b LEFT JOIN chunks c ON c.book_id=b.id
                GROUP BY b.id ORDER BY b.ingested_at DESC"""
         ).fetchall()
-    out = []
-    for r in rows:
-        d = dict(r)
-        try:
-            d["tags"] = json.loads(d["tags"]) if d.get("tags") else []
-        except ValueError:
-            d["tags"] = []
-        try:
-            d["manual_tags"] = json.loads(d["manual_tags"]) if d.get("manual_tags") else []
-        except ValueError:
-            d["manual_tags"] = []
-        out.append(d)
+    out = [_parse_doc_tags(dict(r)) for r in rows]
     return out
 
 
@@ -792,17 +795,25 @@ def list_documents_paged(page: int = 0, per_page: int = 10, q: str = "") -> dict
         ).fetchall()
     out = []
     for r in rows:
-        d = dict(r)
-        try:
-            d["tags"] = json.loads(d["tags"]) if d.get("tags") else []
-        except ValueError:
-            d["tags"] = []
-        try:
-            d["manual_tags"] = json.loads(d["manual_tags"]) if d.get("manual_tags") else []
-        except ValueError:
-            d["manual_tags"] = []
+        d = _parse_doc_tags(dict(r))
         out.append(d)
     return {"total": total, "page": page, "per_page": per_page, "docs": out}
+
+
+def get_document(rel_path: str) -> dict | None:
+    """One document row (same shape as list_documents_paged entries) for the
+    reference drawer; None when the book is unknown. rel_path is a DB key,
+    never a filesystem path, so no on-disk guard applies here."""
+    with connect() as conn:
+        row = conn.execute(
+            """SELECT b.rel_path, b.title, b.authors, b.format, b.status, b.note,
+                      b.tags, b.manual_tags, b.ingested_at,
+                      b.pub_year, b.doc_type, COUNT(c.id) chunks
+               FROM books b LEFT JOIN chunks c ON c.book_id=b.id
+               WHERE b.rel_path=? GROUP BY b.id""",
+            (rel_path,),
+        ).fetchone()
+    return _parse_doc_tags(dict(row)) if row else None
 
 
 def books_missing_tags() -> list[int]:
