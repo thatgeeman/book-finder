@@ -352,7 +352,13 @@ numbers are cited by the synthesizer, rendered as anchor links in the
 plan HTML, attached to the result cards below (a `via <concept>` tag marks
 chapters that came from the planner rather than the plain search), and
 stored in `plan_meta` so cached replays keep working links. Clicking a
-citation opens and scrolls to its block.
+citation opens a side drawer with the book's library entry (same row shape
+as `/api/documents`, via the read-only `GET /api/books/entry`), this
+reference's detail (chapter, pages, snippet), tag management and
+open-location / copy-path actions; on the search page the drawer also
+offers "show passage", which scrolls to the reference block. History
+replays get the same drawer — stored chapter rows are citations too. The
+pane dismisses on a click outside it (the backdrop) or Esc.
 
 Endpoint availability is probed for 30-second-cached
 results via the models list (skipped entirely when no key is configured for
@@ -391,6 +397,7 @@ without the LLM. To use Ollama, set `base_url` to
 | `/api/plans` | GET | Stored reading plans |
 | `/api/plans/tags` | GET | Tag cloud aggregate over all queries |
 | `/api/documents` | GET | Paginated ingested books (title keywords) with tags plus pending |
+| `/api/books/entry?path=…` | GET | One library document row for the reference drawer |
 | `/api/books/tags/remove` | POST | Remove one auto topic tag from a book |
 | `/api/books/manual-tags/add` | POST | Add a user tag (separate column; survives re-ingestion) |
 | `/api/books/manual-tags/remove` | POST | Remove one user tag |

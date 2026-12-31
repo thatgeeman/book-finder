@@ -305,18 +305,34 @@ def _merge_refs_into_groups(out: dict, refs: list[dict]) -> None:
 
 def _linkify_refs(html: str, refs: list[dict]) -> str:
     """Turn [n] citations in rendered plan HTML into anchor links when n is a
-    retrieved reference number (raw HTML survives python-markdown)."""
+    retrieved reference number (raw HTML survives python-markdown). The anchor
+    carries the reference's book path + detail (data-path/data-ref) so the UI
+    opens the library-entry drawer; href stays a no-JS fallback to the ref
+    block. Refs without a rel_path stay plain scroll anchors."""
+    import html as _html
+    import json as _json
     import re
 
-    nums = {str(r["n"]) for r in refs if r.get("n")}
-    if not nums:
+    by_n = {str(r["n"]): r for r in refs if r.get("n")}
+    if not by_n:
         return html
 
     def rep(m):
         n = m.group(1)
-        if n in nums:
+        r = by_n.get(n)
+        if not r:
+            return m.group(0)
+        if not r.get("rel_path"):
             return f'<a class="reflink" href="#bfref-{n}">[{n}]</a>'
-        return m.group(0)
+        detail = _html.escape(_json.dumps({
+            "chapter": r.get("chapter") or "",
+            "page_start": r.get("page_start"),
+            "page_end": r.get("page_end"),
+            "snippet": (r.get("snippet") or "")[:300],
+        }), quote=True)
+        path = _html.escape(r["rel_path"], quote=True)
+        return (f'<a class="reflink" href="#bfref-{n}" data-act="ref"'
+                f' data-path="{path}" data-ref="{detail}">[{n}]</a>')
 
     return re.sub(r"\[(\d+)\]", rep, html)
 
@@ -706,7 +722,9 @@ def plans(page: int = Query(0, ge=0), per_page: int = Query(5, ge=1, le=50),
     """Reading-plan history (stored calls, never re-invokes the model)."""
     d = store.list_plans(page=page, per_page=per_page, tag=tag.strip())
     for row in d.get("plans", []):
-        row["plan_html"] = _md_html(row.get("plan") or "")
+        meta = row.get("plan_meta") or {}
+        row["plan_html"] = _linkify_refs(_md_html(row.get("plan") or ""),
+                                         meta.get("refs") or [])
     return d
 
 
@@ -909,6 +927,17 @@ def retry_book(payload: dict = Body(...)):
     store.prio_book(rel, 2)
     started = JOB.start(full=False) if not JOB.is_running() else False
     return {"will_retry": rel, "sync_started": started}
+
+
+@app.get("/api/books/entry")
+def book_entry(path: str = Query(...)):
+    """One library document row (same shape as /api/documents entries) backing
+    the reference drawer. Read-only: rel_path is a DB key, never a path on
+    disk, so the reveal/open filesystem guard does not apply."""
+    doc = store.get_document(path)
+    if doc is None:
+        raise HTTPException(404, "book not found")
+    return doc
 
 
 @app.post("/api/books/tags/remove", dependencies=[Depends(require_token)])

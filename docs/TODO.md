@@ -61,6 +61,11 @@ to **Done** as they land; keep this file current with the code.
 
 ## Done
 
+- [x] Reference drawer: `[n]` citations (live plan, history plans, stored
+      chapter rows) open the book's library card on the side — entry row +
+      this-reference detail + tags + open location / copy path; "show
+      passage" jumps to the reference block on the search page; dismissed by
+      clicking outside the pane or Esc (`GET /api/books/entry`, read-only)
 - [x] Manual tags on `/library`: user-added tags per ingested document,
       stored in a separate `manual_tags` column so re-ingestion (which
       recomputes auto `tags`) never overwrites them; inline ＋ tag input
