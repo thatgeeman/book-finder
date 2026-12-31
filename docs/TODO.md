@@ -79,8 +79,8 @@ to **Done** as they land; keep this file current with the code.
       recomputes auto `tags`) never overwrites them; inline ＋ tag input
       and hover-× removal; manual tags match the `themes` scope filter and
       feed the topic vocabulary. Plus `open location` / `copy path` buttons on
-      every ingested row (reveal reuses `/api/reveal`; copy uses the configured
-      books_dir)
+      every row, ingested and pending alike (reveal reuses `/api/reveal`;
+      copy uses the configured books_dir)
 - [x] Enhance stored plain searches with AI later: checkbox next to each
       history card's pdf link (greyed out when no LLM is configured);
       enhancement reuses the stored retrieval — no rephrasing, no

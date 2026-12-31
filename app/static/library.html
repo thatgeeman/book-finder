@@ -155,6 +155,8 @@ function rowPending(p, i){
     <span class="state ${p.state}">${p.state}</span>
     ${p.prio_rank != null ? `<span class="meta">#${p.prio_rank+1} in prio queue</span>` : ""}
     ${p.prio_rank == null && p.warm_rank != null ? `<span class="meta">front of standard queue</span>` : ""}
+    <button class="rowbtn" title="Show the file in Finder"
+      data-act="reveal" data-path="${esc(p.rel_path)}">open location</button>
     <button class="rowbtn" title="Copy the file path"
       data-act="copy" data-path="${esc(p.rel_path)}">copy path</button>
     <span class="path">${esc(p.rel_path)}</span></div>`;
