@@ -9,6 +9,7 @@ Local webapp: semantic chapter-level search over a Google-Drive-synced book libr
 - Run app: `./run.sh` (creates `.venv`, installs deps, serves :8181)
 - Manual: `.venv/bin/uvicorn app.main:app --port 8181`
 - Smoke tests: `.venv/bin/python tests/smoke_test.py` (uses a fixture corpus, not the real library)
+- Unit tests: `.venv/bin/pytest tests/` (one-time: `.venv/bin/pip install -r requirements-dev.txt`; isolated from the real library by tests/conftest.py)
 
 ## Layout
 

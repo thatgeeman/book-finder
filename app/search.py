@@ -29,16 +29,23 @@ RRF_K = 60       # standard reciprocal-rank-fusion constant
 # Front-matter / back-matter chapters repeat every topic word (term frequency
 # makes BM25 love them) without teaching anything. Demoted, not removed: an
 # explicit query for one still surfaces it when nothing better exists.
-_BOILERPLATE = (
-    "index", "table of contents", "contents", "glossary", "bibliography",
+# Short terms match exactly only — as prefixes they swallow real content
+# chapters ("Index Structures and B-trees"); only the deliberately partial
+# terms match by prefix.
+_BOILERPLATE_EXACT = frozenset({
+    "index", "cover", "contents", "glossary", "bibliography",
     "references", "symbols", "abbreviations", "copyright", "contributors",
-    "acknowledg", "preface", "foreword", "about the author", "about this book",
-    "summary", "exercises", "outline", "roadmap", "cover",
+    "preface", "foreword", "summary", "exercises", "outline", "roadmap",
+})
+_BOILERPLATE_PREFIX = (
+    "table of contents", "about the author", "about this book",
+    "acknowledg",
 )
 
 
 def is_boilerplate(chapter: str) -> bool:
-    return (chapter or "").strip().lower().startswith(_BOILERPLATE)
+    s = (chapter or "").strip().lower()
+    return s in _BOILERPLATE_EXACT or s.startswith(_BOILERPLATE_PREFIX)
 
 
 def _chapter_positions(meta: list[dict]) -> dict[tuple, tuple[int, int]]:

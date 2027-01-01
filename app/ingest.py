@@ -29,7 +29,10 @@ from .extractor import extract_book
 
 _model = None
 _embed_models: list = []
+# Separate locks for the two independent model caches: a slow first-load of
+# an ingest model must never block query-path model loading (and vice versa).
 _model_lock = threading.Lock()
+_embed_model_lock = threading.Lock()
 
 
 def get_embedding_model():
@@ -47,7 +50,7 @@ def _get_embed_model(idx: int):
     """Dedicated model per ingestion embedder thread. fastembed sessions are
     not thread-safe, so each parallel embedder gets its own instance."""
     global _embed_models
-    with _model_lock:
+    with _embed_model_lock:
         while len(_embed_models) <= idx:
             from fastembed import TextEmbedding
 
@@ -72,7 +75,11 @@ def embed_texts(texts: list[str], model_idx: int = 0) -> np.ndarray:
 def _embed_query_cached(text: str) -> np.ndarray:
     model = get_embedding_model()
     vec = np.asarray(list(model.query_embed([text]))[0], dtype=np.float32)
-    return _normalize(vec.reshape(1, -1))[0]
+    arr = _normalize(vec.reshape(1, -1))[0]
+    # a cache hit hands the same array to every caller: make in-place
+    # mutation impossible rather than merely unsafe
+    arr.flags.writeable = False
+    return arr
 
 
 def embed_query(text: str) -> np.ndarray:
@@ -356,9 +363,10 @@ class IngestionJob:
         books added to the library while a sync runs are ingested by the very
         next batch of the same run, without any manual resync.
 
-        Terminates on: empty diff, a manual stop, chaining disabled, or a
-        stall (a batch that queued work but completed zero books — the safety
-        net against an uncommitted-book infinite loop)."""
+        Terminates on: empty diff, a manual stop, chaining disabled, a batch
+        with no targets, or a stall (a batch that queued work but completed
+        zero books — the safety net against an uncommitted-book infinite
+        loop)."""
         st = self.status
         st["batch"] = 0
         stalls = 0
@@ -367,12 +375,18 @@ class IngestionJob:
                 st["state"] = "stopped"
                 return
             done_before = st["done"]
+            total_before = st["total"]
             self._run_one_batch(full if st["batch"] == 0 else False)
             st["batch"] += 1
             if self._stop.is_set():
                 st["state"] = "stopped"
                 return
             if st["state"] != "running":
+                return
+            if st["total"] == total_before:
+                # the batch had no targets at all (nothing new/changed to
+                # process). done is a running total and cannot tell "nothing
+                # to do" from "did nothing" — a clean exit, not a stall
                 return
             if not config.INGEST_CHAIN:
                 return

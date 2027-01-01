@@ -312,6 +312,7 @@ def extend_vec_cache(book_id: int, rel_path: str, book, meta: dict | None,
     next search pays a full reload — seconds to minutes at large libraries.
     Here the committed book replaces its own rows; count stays in sync with
     the database, so searches hit memory mid-run."""
+    global _VEC_GEN
     meta = meta or {}
     cids = cids or []
     new_rows = [{
@@ -336,6 +337,7 @@ def extend_vec_cache(book_id: int, rel_path: str, book, meta: dict | None,
         mat = np.vstack(parts) if parts else old_mat[:0]
         meta_rows = [m for m, k in zip(old_meta, keep) if k] + new_rows
         _VEC_MEM.update(mat=mat, meta=meta_rows, count=len(meta_rows))
+        _VEC_GEN += 1  # cache just got newer data: stale slow loads skip their write
 
 
 def mark_book(conn: sqlite3.Connection, rel_path: str, mtime: float, size: int,
@@ -394,7 +396,7 @@ def restore_book(conn: sqlite3.Connection, rel_path: str):
 
 def save_plan(entry: dict) -> None:
     with connect() as conn:
-        cols = {r["name"] for r in conn.execute("PRAGMA table_info(plans)").fetchall()}
+        known_cols = {r["name"] for r in conn.execute("PRAGMA table_info(plans)").fetchall()}
         values = {
             "ts": entry.get("ts", ""),
             "base_url": entry.get("base_url", ""),
@@ -412,11 +414,11 @@ def save_plan(entry: dict) -> None:
             "plan_meta": (json.dumps(entry["plan_meta"], ensure_ascii=False)
                           if entry.get("plan_meta") else None),
         }
-        cols = [c for c in values if c in cols]
+        insert_cols = [c for c in values if c in known_cols]
         conn.execute(
-            f"INSERT INTO plans({', '.join(cols)}) "
-            f"VALUES ({', '.join('?' * len(cols))})",
-            tuple(values[c] for c in cols),
+            f"INSERT INTO plans({', '.join(insert_cols)}) "
+            f"VALUES ({', '.join('?' * len(insert_cols))})",
+            tuple(values[c] for c in insert_cols),
         )
 
 
@@ -1154,7 +1156,7 @@ def list_problematic(limit=500) -> list[dict]:
     with connect() as conn:
         rows = conn.execute(
             """SELECT rel_path, title, format, status, note
-               FROM books WHERE status != 'indexed'
+               FROM books WHERE status IN ('skipped', 'error')
                ORDER BY ingested_at DESC LIMIT ?""",
             (limit,),
         ).fetchall()
@@ -1190,6 +1192,12 @@ def rows_to_bytes(rows):
 
 _VEC_MEM: dict = {"mat": None, "meta": None, "count": -1}
 _VEC_LOCK = threading.Lock()
+# bumped on every cache mutation (extend/rebuild). A slow load_vectors captures
+# it before reading and compares after: a bump means the cache was modified
+# while we were loading, so what we loaded is stale relative to the cache and
+# must not be written over it. Count alone can't tell "cache grew since my
+# read" from "index shrank since my read" — generation can't be fooled either.
+_VEC_GEN = 0
 
 
 def load_vectors() -> tuple[np.ndarray, list[dict]]:
@@ -1207,12 +1215,14 @@ def load_vectors() -> tuple[np.ndarray, list[dict]]:
     with _VEC_LOCK:
         if _VEC_MEM["mat"] is not None and _VEC_MEM["count"] == chunk_count():
             return _VEC_MEM["mat"], _VEC_MEM["meta"]
+        gen_at_entry = _VEC_GEN
     mat, meta_rows = _load_vectors_from_disk_or_db()
     with _VEC_LOCK:
-        _VEC_MEM["mat"] = mat
-        _VEC_MEM["meta"] = meta_rows
-        _VEC_MEM["count"] = len(meta_rows)
-    return mat, meta_rows
+        # a concurrent extend/rebuild during our load means the cache holds
+        # newer data than what we just read; writing would clobber it
+        if _VEC_MEM["mat"] is None or _VEC_GEN == gen_at_entry:
+            _VEC_MEM.update(mat=mat, meta=meta_rows, count=len(meta_rows))
+        return _VEC_MEM["mat"], _VEC_MEM["meta"]
 
 
 def max_chunk_id() -> int:
@@ -1256,6 +1266,7 @@ def save_vector_cache(mat: np.ndarray, meta_rows: list[dict]):
 
 
 def rebuild_vector_cache():
+    global _VEC_GEN
     mat, meta = _load_matrix_from_db()
     save_vector_cache(mat, meta)
     # update the in-memory tier in place so the next search is a cache hit
@@ -1263,6 +1274,7 @@ def rebuild_vector_cache():
         _VEC_MEM["mat"] = mat
         _VEC_MEM["meta"] = meta
         _VEC_MEM["count"] = len(meta)
+        _VEC_GEN += 1
 
 
 def vector_cache_age() -> float | None:

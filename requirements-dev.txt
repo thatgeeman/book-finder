@@ -1,0 +1,4 @@
+# Test-only dependencies — the app runtime needs none of these.
+# Install: .venv/bin/pip install -r requirements-dev.txt
+# 9.x crashes on startup in this env (pluggy/NodeId INTERNALERROR on py3.10)
+pytest>=8,<9

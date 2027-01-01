@@ -216,3 +216,9 @@ to **Done** as they land; keep this file current with the code.
 - [x] Copy path / open file location from result cards
 - [x] Smoke test suite over a fixture corpus (`tests/smoke_test.py`) — verified
       green: relevance + citations, hidden-dir/RAG exclusion, diff/rename semantics
+- [x] Review-pass bug fixes with a pytest regression suite
+      (`tests/test_bug_regressions.py`, deps in `requirements-dev.txt`):
+      load_vectors race (cache-generation guard), stall detection on
+      zero-target batches, exact-match boilerplate terms, `list_problematic`
+      status filter, separate search/ingest model locks, immutable
+      query-embed cache, `save_plan` column-name clarity
