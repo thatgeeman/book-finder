@@ -247,3 +247,8 @@ to **Done** as they land; keep this file current with the code.
 - [x] Native Windows launcher (`run.ps1`: venv, dep-hash, Python/port checks
       mirroring run.sh) + Explorer "open location" (`explorer /select,`);
       README platform notes updated
+- [x] Shadow re-index for upgrades: full re-indexes build in a local staging
+      area (`index_backup_dir`, default `~/.book-finder`) while the old index
+      keeps serving read-only; atomic swap + timestamped backups at next
+      launch; crash-safe recovery; SCHEMA_VERSION v3 supersedes the in-place
+      mtime=-1 migration; read-only badge + 409 on writes during the window

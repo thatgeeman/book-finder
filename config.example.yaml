@@ -8,8 +8,15 @@ books_dir: "~/books"
 # recommended when the library is synced (iCloud/Drive/Dropbox): the index then
 # travels with the books, so other machines can search without re-indexing.
 # Hidden directories are never ingested, so the index folder is excluded
-# automatically.
+# automatically. A local path outside any sync folder also works, if you
+# prefer the index NOT to travel.
 rag_dir: null
+
+# Where book-finder keeps private local files: the staging area for shadow
+# re-indexes (a full re-index after an upgrade is built here, on local disk —
+# never inside the synced library folder — and swapped in on restart) and
+# timestamped backups of old indexes. Leave null for ~/.book-finder.
+index_backup_dir: null
 
 # Embedding model (see https://qdrant.github.io/fastembed). The model is pinned
 # in the index; changing this forces a full re-index on the next sync.

@@ -179,6 +179,9 @@
   </div>
   <div class="stats" id="stats"></div>
 
+  <!-- shadow re-index window badge: the upgrade state is visible, not mysterious -->
+  <div id="iuBadge" style="display:none;margin:0 0 10px;padding:5px 12px;border:1px solid var(--accent);border-radius:14px;font-size:12.5px;background:rgba(110,168,254,.10)"></div>
+
   <!-- first-run guidance: shown when books_dir doesn't exist (the default
        ~/books usually doesn't) so an empty search page isn't a dead end -->
   <div id="bookswarn" style="display:none;margin:12px 0;padding:10px 14px;border:1px solid #b58900;border-radius:8px"></div>
@@ -292,6 +295,23 @@ async function refreshStatus(){
           `Open <a href="/settings">settings</a>, set <b>books_dir</b> to your book folder, save, then resync.`;
       } else {
         bw.style.display = "none";
+      }
+    }
+    // shadow re-index badge: building shows progress; ready asks for a restart
+    const iu = s.index_upgrade || {};
+    const iuEl = $("iuBadge");
+    if (iuEl) {
+      if (iu.state === "building") {
+        iuEl.style.display = "block";
+        iuEl.textContent = "⏳ reindexing in background — read-only mode" +
+          (iu.total ? ` (${iu.done || 0}/${iu.total})` : "");
+        iuEl.title = iu.detail || "";
+      } else if (iu.state === "ready") {
+        iuEl.style.display = "block";
+        iuEl.textContent = "⬆ new index ready — restart the app to apply";
+        iuEl.title = iu.detail || "";
+      } else {
+        iuEl.style.display = "none";
       }
     }
     const p = s.pending.new + s.pending.changed;

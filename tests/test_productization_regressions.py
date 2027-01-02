@@ -329,11 +329,13 @@ def test_prod10_init_db_stamps_schema_version(fresh_store):
     assert int(row["value"]) == store.SCHEMA_VERSION
 
 
-def test_prod10_legacy_db_forces_reingest_after_upgrade(fresh_store):
-    """Extraction changed under the users (reading-order fixes etc.), but
-    nothing tells the sync that already-indexed books hold stale text. A DB
-    from an older version (no schema_version) must be migrated by forcing a
-    full re-ingest — and the migration must run exactly once."""
+def test_prod10_legacy_db_left_to_shadow_reindex(fresh_store):
+    """init_db owns STRUCTURAL migrations but NOT version upgrades anymore:
+    a legacy DB (no schema_version, content present) is left untouched —
+    app.index_upgrade owns the upgrade (shadow re-index builds a replacement
+    out-of-place and swaps it in at startup). Stamping or force-reingesting
+    here would mutate the live DB mid-upgrade (the old in-place mtime=-1
+    migration is superseded)."""
     book = make_book("Book A", ["Chapter One"])
     commit_book("a.pdf", book, unit_vectors(1, seed=1))
     with store.connect() as conn:
@@ -342,16 +344,17 @@ def test_prod10_legacy_db_forces_reingest_after_upgrade(fresh_store):
     store.init_db()
     with store.connect() as conn:
         mtime = conn.execute("SELECT mtime FROM books WHERE rel_path='a.pdf'").fetchone()["mtime"]
-    assert mtime == -1.0, \
-        f"legacy book mtime={mtime}: upgrade must force re-ingest of stale text"
+        ver = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+    assert mtime == 1.0, "init_db must not force-reingest legacy books (shadow re-index owns upgrades)"
+    assert ver is None, "init_db must not stamp a legacy DB that has content"
 
-    # second run: version is stamped now — healthy books must not be touched
+    # repeated init stays inert for a legacy DB (idempotent, no side effects)
     with store.connect() as conn:
         conn.execute("UPDATE books SET mtime=5.0 WHERE rel_path='a.pdf'")
     store.init_db()
     with store.connect() as conn:
         mtime = conn.execute("SELECT mtime FROM books WHERE rel_path='a.pdf'").fetchone()["mtime"]
-    assert mtime == 5.0, "migration re-ran on an already-upgraded DB"
+    assert mtime == 5.0
 
 
 # ---------------------------------------------------------------------------

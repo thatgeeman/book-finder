@@ -91,7 +91,8 @@ details box with the HTTP status, latency, model reply, or the full error body.
 | Key | Default | Description |
 |---|---|---|
 | `books_dir` | `~/books` | Library location, scanned recursively for PDF/EPUB |
-| `rag_dir` | `<books_dir>/.rag` | Index storage; keep inside the library to sync it |
+| `rag_dir` | `<books_dir>/.rag` | Index storage; keep inside the library to sync it (any local path works too — e.g. outside a synced folder) |
+| `index_backup_dir` | `~/.book-finder` | Local staging + backups for shadow re-indexes (deliberately kept out of the synced library) |
 | `embedding_model` | `BAAI/bge-small-en-v1.5` | Changing forces a full re-index |
 | `host` / `port` | `127.0.0.1` / `8181` | Web server binding (no authentication) |
 | `allow_remote` | `false` | Serve to the LAN by binding a non-loopback host. Remote mode accepts IP-literal Host headers only — domain-name headers are rejected (DNS-rebinding protection). Hostname-based LAN access (e.g. `http://myserver.local:8181`) is **not** supported. |
@@ -137,6 +138,30 @@ The index is just two files (`books.db`, `vectors.npz`). Hidden directories
 are never scanned, so the index file itself is never ingested. Avoid running
 ingestion from two machines simultaneously when syncing the library through a
 cloud drive; searching concurrently is safe.
+
+## Upgrades & re-indexing (shadow re-index)
+
+When an update changes the schema or the extraction output, a full re-index is
+needed. book-finder does **not** rewrite your live index in place — that is
+risky for a multi-GB database inside a cloud-synced folder. Instead:
+
+1. On launch it detects the upgrade and starts building a replacement index in
+   the background, in a staging area under `index_backup_dir` (local disk —
+   never inside your synced library). Your existing index keeps serving
+   searches the whole time.
+2. During the build the app is **read-only**: searches work, but writes
+   (history, plans, tags, queue, syncs) are paused — the UI shows a small
+   badge with progress, and write requests get a clear 409.
+3. When the build finishes, the badge says **"new index ready — restart to
+   apply"**. On the next launch the new index is swapped in atomically; the
+   old database and vector cache move to
+   `<index_backup_dir>/backup-<timestamp>/` (kept for rollback; safe to
+   delete), and the staging area is cleaned up.
+
+The swap is crash-safe: the new copy is verified before the old index is moved
+aside, and an interrupted swap is recovered automatically at startup. An
+interrupted build resumes where it stopped — the staging index is diffed like
+any other.
 
 ## HTTP API
 

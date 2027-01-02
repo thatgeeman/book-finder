@@ -14,6 +14,7 @@ CONFIG_PATH = Path(os.environ.get("BOOK_FINDER_CONFIG", PROJECT_ROOT / "config.y
 DEFAULTS = {
     "books_dir": "~/books",
     "rag_dir": None,  # resolved to <books_dir>/.rag when unset
+    "index_backup_dir": None,  # resolved to ~/.book-finder when unset
     "embedding_model": "BAAI/bge-small-en-v1.5",
     "host": "127.0.0.1",
     "port": 8181,
@@ -82,6 +83,12 @@ def _resolve() -> dict:
                 cfg[key] = val
     if os.environ.get("RAG_DIR"):
         cfg["rag_dir"] = os.environ["RAG_DIR"]
+    if os.environ.get("INDEX_BACKUP_DIR"):
+        cfg["index_backup_dir"] = os.environ["INDEX_BACKUP_DIR"]
+    if not cfg.get("index_backup_dir"):
+        # shadow re-index staging + old-index backups live here — local disk,
+        # deliberately NOT inside the synced library folder
+        cfg["index_backup_dir"] = "~/.book-finder"
     if os.environ.get("PORT"):
         cfg["port"] = int(os.environ["PORT"])
     if os.environ.get("ALLOW_REMOTE"):
@@ -103,6 +110,7 @@ RAG_DIR = (
 )
 DB_PATH = RAG_DIR / "books.db"
 MATRIX_PATH = RAG_DIR / "vectors.npz"  # derived fast-load vector cache
+INDEX_BACKUP_DIR = Path(_CFG["index_backup_dir"]).expanduser()
 
 # The embedding model is pinned in the index database. Changing it triggers a
 # full re-index, which is required because vector spaces are not comparable.

@@ -10,7 +10,8 @@ from pathlib import Path
 
 from . import config
 
-EDITABLE_TOP = {"books_dir", "rag_dir", "embedding_model", "host", "port", "allow_remote", "llm", "ingest"}
+EDITABLE_TOP = {"books_dir", "rag_dir", "index_backup_dir", "embedding_model",
+                "host", "port", "allow_remote", "llm", "ingest"}
 EDITABLE_LLM = {"base_url", "api_key", "model"}
 EDITABLE_INGEST = {"workers", "embed_workers", "watch_seconds"}
 PLACEHOLDER_KEY = "not-needed"
@@ -24,6 +25,7 @@ def current_for_api() -> dict:
             "books_dir": str(config.BOOKS_DIR),
             "rag_dir": config._CFG.get("rag_dir") or "",
             "rag_dir_effective": str(config.RAG_DIR),
+            "index_backup_dir": str(config.INDEX_BACKUP_DIR),
             "embedding_model": config.EMBEDDING_MODEL,
             "host": config.HOST,
             "port": config.PORT,
@@ -59,6 +61,10 @@ def _validate(updates: dict) -> dict:
             out["rag_dir"] = None
         else:
             out["rag_dir"] = str(v)
+    if "index_backup_dir" in updates:
+        v = updates["index_backup_dir"]
+        # empty = fall back to the ~/.book-finder default at resolve time
+        out["index_backup_dir"] = "" if v in ("", None) else str(v)
     if "embedding_model" in updates:
         v = str(updates["embedding_model"]).strip()
         if not v:
@@ -164,8 +170,8 @@ def save_updates(updates: dict) -> dict:
     config._ensure_private_config(config.CONFIG_PATH)
 
     # Recompute effective settings from the file we just wrote.
-    watched = ["BOOKS_DIR", "RAG_DIR", "DB_PATH", "MATRIX_PATH", "EMBEDDING_MODEL",
-               "HOST", "PORT", "ALLOW_REMOTE"]
+    watched = ["BOOKS_DIR", "RAG_DIR", "DB_PATH", "MATRIX_PATH", "INDEX_BACKUP_DIR",
+               "EMBEDDING_MODEL", "HOST", "PORT", "ALLOW_REMOTE"]
     old = {name: getattr(config, name) for name in watched}
     old_llm = (config.LLM_BASE_URL, config.LLM_API_KEY, config.LLM_MODEL)
     old_ingest = config.INGEST_WORKERS
@@ -179,6 +185,7 @@ def save_updates(updates: dict) -> dict:
     )
     config.DB_PATH = config.RAG_DIR / "books.db"
     config.MATRIX_PATH = config.RAG_DIR / "vectors.npz"
+    config.INDEX_BACKUP_DIR = Path(config._CFG["index_backup_dir"]).expanduser()
     config.EMBEDDING_MODEL = config._CFG["embedding_model"]
     config.HOST = config._CFG["host"]
     config.PORT = int(config._CFG["port"])
