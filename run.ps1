@@ -44,6 +44,47 @@ function Test-PythonVersion {
     return $true
 }
 
+function Get-FileMd5 {
+    param([string]$Path)
+    # .NET MD5 directly: the Get-FileHash cmdlet (Microsoft.PowerShell.Utility)
+    # was not available in every launch context - observed missing in a
+    # Start-Process'ed Windows PowerShell session on a CI runner. Core .NET
+    # types load everywhere, in every PowerShell edition.
+    $md5 = [System.Security.Cryptography.MD5]::Create()
+    try {
+        $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $Path).ProviderPath)
+        return ([BitConverter]::ToString($md5.ComputeHash($bytes)) -replace '-', '').ToLower()
+    } finally {
+        $md5.Dispose()
+    }
+}
+
+function Test-PortListening {
+    param([int]$Port)
+    # System.Net.Sockets for the same reason as Get-FileMd5: no module
+    # auto-load dependency in the port-conflict check
+    $client = New-Object System.Net.Sockets.TcpClient
+    try {
+        $iar = $client.BeginConnect("127.0.0.1", $Port, $null, $null)
+        if ($iar.AsyncWaitHandle.WaitOne(2000)) {
+            try { $client.EndConnect($iar); return $true } catch { return $false }
+        }
+        return $false
+    } finally {
+        $client.Close()
+    }
+}
+
+function Get-UrlBody {
+    param([string]$Url)
+    # System.Net.Http.HttpClient - core .NET, see Test-PortListening
+    $http = New-Object System.Net.Http.HttpClient
+    $http.Timeout = [TimeSpan]::FromSeconds(2)
+    try { return $http.GetStringAsync($Url).GetAwaiter().GetResult() }
+    catch { return $null }
+    finally { $http.Dispose() }
+}
+
 $VenvPy = ".\.venv\Scripts\python.exe"
 
 if (-not (Test-Path ".venv")) {
@@ -62,7 +103,7 @@ if (-not (Test-Path ".venv")) {
     & $VenvPy -m pip install -q -r requirements.txt
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     # stamp the fingerprint so the check below doesn't reinstall right away
-    (Get-FileHash -Algorithm MD5 requirements.txt).Hash | Set-Content ".venv\requirements.hash" -NoNewline
+    Get-FileMd5 "requirements.txt" | Set-Content ".venv\requirements.hash" -NoNewline
 } else {
     if (-not (Test-Path $VenvPy)) {
         Write-Host ".venv exists but has no Scripts\python.exe - delete .venv and re-run."
@@ -76,10 +117,11 @@ if (-not (Test-Path ".venv")) {
 # A git pull that changed requirements.txt was silently ignored on an existing
 # .venv - the app then crashed on the missing import and the fix was to
 # manually delete .venv, which users don't know about.
-$REQ_HASH = (Get-FileHash -Algorithm MD5 requirements.txt).Hash
+$REQ_HASH = Get-FileMd5 "requirements.txt"
 $STORED_HASH = ""
 if (Test-Path ".venv\requirements.hash") {
-    $STORED_HASH = (Get-Content ".venv\requirements.hash" -Raw).Trim()
+    $STORED_HASH = [System.IO.File]::ReadAllText(
+        (Resolve-Path ".venv\requirements.hash").ProviderPath).Trim()
 }
 if ($REQ_HASH -ne $STORED_HASH) {
     Write-Host "Requirements changed - updating dependencies..."
@@ -100,14 +142,9 @@ $BindHost = (& $VenvPy -c "from app.config import HOST; print(HOST)").Trim()
 # A stale instance (or a squatter) on the port used to surface as a raw
 # "[Errno 10048] Address already in use" with no recovery path; detect it
 # first and only call it book-finder when /api/status actually answers.
-$listening = Get-NetTCPConnection -LocalPort $PORT -State Listen -ErrorAction SilentlyContinue
-if ($listening) {
-    $isBookFinder = $false
-    try {
-        $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$PORT/api/status" -UseBasicParsing -TimeoutSec 2
-        if ($resp.Content -match '"books_dir"') { $isBookFinder = $true }
-    } catch { }
-    if ($isBookFinder) {
+if (Test-PortListening $PORT) {
+    $body = Get-UrlBody "http://127.0.0.1:$PORT/api/status"
+    if ($body -and $body -match '"books_dir"') {
         Write-Host "book-finder is already running on port $PORT - open http://${BindHost}:$PORT"
     } else {
         Write-Host "Port $PORT is in use by another program."

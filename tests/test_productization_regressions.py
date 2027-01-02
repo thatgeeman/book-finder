@@ -203,9 +203,12 @@ def test_run_ps1_parses():
     if not pwsh:
         pytest.skip("pwsh not installed — run.ps1 lint skipped")
     script = REPO_ROOT / "run.ps1"
+    # [ref] requires *declared* variables — undeclared/[ref]$null is an
+    # InvalidOperation in pwsh (caught by the ubuntu runner, where pwsh exists)
     check = (
+        "$tokens = $null; $errs = $null; "
         "$t = [System.Management.Automation.Language.Parser]::ParseFile("
-        f"'{script}', [ref]$null, [ref]$errs); "
+        f"'{script}', [ref]$tokens, [ref]$errs); "
         "if ($errs) { $errs | ForEach-Object { $_.Message }; exit 1 }"
     )
     r = subprocess.run([pwsh, "-NoProfile", "-Command", check],
@@ -344,6 +347,9 @@ def test_prod7_run_sh_reports_port_conflict():
         pytest.skip("run.sh is a POSIX launcher")
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
+        # listen(), not just bind(): Linux lsof does not report bound-but-
+        # listening sockets, so run.sh's conflict check would miss it there
+        s.listen(1)
         port = s.getsockname()[1]
         env = {**os.environ, "PORT": str(port), "HOST": "127.0.0.1"}
         proc = subprocess.run(
