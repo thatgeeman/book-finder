@@ -793,14 +793,25 @@ def backfill_plans_from_jsonl(jsonl_path) -> int:
     return imported
 
 
-def list_plans(page: int = 0, per_page: int = 5, tag: str = "") -> dict:
+def list_plans(page: int = 0, per_page: int = 5, tag: str = "", query: str = "") -> dict:
     """Successful plans only, newest first. Plan-log rows without a plan
-    text (planner/retrieval stage entries) are not history items."""
+    text (planner/retrieval stage entries) are not history items.
+
+    When `query` is non-empty, only plans whose stored query normalises to the
+    same lower(trim(?)) value are returned. This mirrors the EXISTS subquery in
+    list_searches that sets has_plan, so the "AI plans →" deep-link never
+    lands on an empty list."""
     where = "WHERE ok=1 AND plan IS NOT NULL AND plan != ''"
     args: list = []
     if tag:
         where += " AND topics LIKE ? ESCAPE '\\'"
         args.append(f'%"{_like_escape(tag.lower())}"%')
+    if query:
+        # Parameterized — never interpolate user input.
+        # lower(trim(?)) is the same normalization the EXISTS subquery in
+        # list_searches uses for has_plan, keeping the two in sync.
+        where += " AND lower(trim(query)) = lower(trim(?))"
+        args.append(query.strip())
     with connect() as conn:
         total = conn.execute(f"SELECT COUNT(*) c FROM plans {where}", args).fetchone()["c"]
         rows = conn.execute(

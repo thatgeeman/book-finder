@@ -812,9 +812,14 @@ def diagnostics():
 
 @app.get("/api/plans")
 def plans(page: int = Query(0, ge=0), per_page: int = Query(5, ge=1, le=50),
-          tag: str = Query("")):
-    """Reading-plan history (stored calls, never re-invokes the model)."""
-    d = store.list_plans(page=page, per_page=per_page, tag=tag.strip())
+          tag: str = Query(""), query: str = Query("")):
+    """Reading-plan history (stored calls, never re-invokes the model).
+
+    Optional ?query= filters to plans whose stored query normalises to the
+    same value (lower+trim), matching has_plan's EXISTS so the deep-link
+    from a search card always resolves."""
+    d = store.list_plans(page=page, per_page=per_page, tag=tag.strip(),
+                         query=query.strip())
     for row in d.get("plans", []):
         meta = row.get("plan_meta") or {}
         row["plan_html"] = _linkify_refs(_md_html(row.get("plan") or ""),
