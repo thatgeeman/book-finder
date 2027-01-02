@@ -61,8 +61,9 @@ function Get-FileMd5 {
 
 function Test-PortListening {
     param([int]$Port)
-    # System.Net.Sockets for the same reason as Get-FileMd5: no module
-    # auto-load dependency in the port-conflict check
+    # System.Net.Sockets (System.dll) loads in every PowerShell context —
+    # unlike the Utility-module cmdlets and System.Net.Http (separate
+    # assembly, not auto-loaded in Windows PowerShell 5.1; CI found this)
     $client = New-Object System.Net.Sockets.TcpClient
     try {
         $iar = $client.BeginConnect("127.0.0.1", $Port, $null, $null)
@@ -73,16 +74,6 @@ function Test-PortListening {
     } finally {
         $client.Close()
     }
-}
-
-function Get-UrlBody {
-    param([string]$Url)
-    # System.Net.Http.HttpClient - core .NET, see Test-PortListening
-    $http = New-Object System.Net.Http.HttpClient
-    $http.Timeout = [TimeSpan]::FromSeconds(2)
-    try { return $http.GetStringAsync($Url).GetAwaiter().GetResult() }
-    catch { return $null }
-    finally { $http.Dispose() }
 }
 
 $VenvPy = ".\.venv\Scripts\python.exe"
@@ -141,15 +132,12 @@ $BindHost = (& $VenvPy -c "from app.config import HOST; print(HOST)").Trim()
 
 # A stale instance (or a squatter) on the port used to surface as a raw
 # "[Errno 10048] Address already in use" with no recovery path; detect it
-# first and only call it book-finder when /api/status actually answers.
+# first. No HTTP probe here (System.Net.Http is not auto-loaded in Windows
+# PowerShell 5.1): the combined message below covers both cases.
 if (Test-PortListening $PORT) {
-    $body = Get-UrlBody "http://127.0.0.1:$PORT/api/status"
-    if ($body -and $body -match '"books_dir"') {
-        Write-Host "book-finder is already running on port $PORT - open http://${BindHost}:$PORT"
-    } else {
-        Write-Host "Port $PORT is in use by another program."
-        Write-Host "To use a different port, set 'port' in config.yaml (or the PORT env var)."
-    }
+    Write-Host "Port $PORT is in use."
+    Write-Host "If book-finder is already running, open http://${BindHost}:$PORT"
+    Write-Host "To use a different port, set 'port' in config.yaml (or the PORT env var)."
     exit 1
 }
 
