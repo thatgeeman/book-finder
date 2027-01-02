@@ -28,6 +28,11 @@
   .tab { padding: 8px 18px; cursor: pointer; color: var(--dim); font-size: 14px;
          border-bottom: 2px solid transparent; }
   .tab.active { color: var(--text); border-bottom-color: var(--accent); }
+  #hq { width: 100%; max-width: 420px; margin-bottom: 14px; padding: 7px 11px;
+        background: var(--panel); color: var(--text); border: 1px solid var(--border);
+        border-radius: 8px; font: inherit; }
+  #hq:focus { outline: none; border-color: var(--accent); }
+  #hq::placeholder { color: var(--dim); }
   .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
           padding: 14px 18px; margin-bottom: 12px; }
   .q { font-weight: 650; }
@@ -121,6 +126,8 @@
     <div class="tab active" id="tab-searches" onclick="setTab('searches')" title="Past searches">searches</div>
     <div class="tab" id="tab-plans" onclick="setTab('plans')" title="Generated AI plans">AI plans</div>
   </div>
+  <input id="hq" type="search" placeholder="search history…" autocomplete="off"
+         title="Filter by query text — case-insensitive substring match">
   <div id="list"></div>
   <div class="pager">
     <button id="prev" onclick="go(-1)" title="Previous page">← prev</button>
@@ -168,6 +175,7 @@ const post = (url, payload) => fetch(url, {method: "POST",
   body: JSON.stringify(payload || {})});
 let tab = "searches", page = 0, tag = "", total = 0;
 let qfilter = "";  // query filter for the plans tab: set by showPlansFor()
+let hq = "";       // substring filter from the search box (both tabs)
 const PER = 5;
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const fmtTs = ts => (ts||"").replace("T"," ").slice(0,16) + " UTC";
@@ -245,7 +253,7 @@ function setTab(t){ tab = t; page = 0; qfilter = "";
 // The query filter replaces the tag filter (they are mutually exclusive,
 // keeping the UI simple). loadList() will append &query= so only the
 // matching plan(s) are shown; it also opens the first card automatically.
-function showPlansFor(q){ tab = "plans"; page = 0; qfilter = q; tag = "";
+function showPlansFor(q){ tab = "plans"; page = 0; qfilter = q; tag = ""; hq = ""; $("hq").value = "";
   $("tab-searches").classList.toggle("active", false);
   $("tab-plans").classList.toggle("active", true);
   loadList(); }
@@ -316,8 +324,8 @@ function planCard(p){
 
 async function loadList(){
   const url = tab === "searches"
-    ? `/api/searches?page=${page}&per_page=${PER}&tag=${encodeURIComponent(tag)}`
-    : `/api/plans?page=${page}&per_page=${PER}&tag=${encodeURIComponent(tag)}${qfilter ? "&query=" + encodeURIComponent(qfilter) : ""}`;
+    ? `/api/searches?page=${page}&per_page=${PER}&tag=${encodeURIComponent(tag)}&q=${encodeURIComponent(hq)}`
+    : `/api/plans?page=${page}&per_page=${PER}&tag=${encodeURIComponent(tag)}&q=${encodeURIComponent(hq)}${qfilter ? "&query=" + encodeURIComponent(qfilter) : ""}`;
   const d = await (await fetch(url)).json();
   total = d.total;
   const items = tab === "searches" ? d.searches : d.plans;
@@ -333,7 +341,7 @@ async function loadList(){
     : "";
   $("list").innerHTML = filterNotice + (items && items.length
     ? items.map(tab === "searches" ? searchCard : planCard).join("")
-    : `<div class="empty">Nothing here yet${qfilter ? " for this query" : (tag ? " for this tag" : "")}. ${
+    : `<div class="empty">Nothing here yet${qfilter ? " for this query" : (hq ? " matching your filter" : (tag ? " for this tag" : ""))}. ${
         tab === "plans" ? "Run a search with “AI reading plan” enabled." : "Run some searches."}</div>`);
   const pages = Math.max(1, Math.ceil(total / PER));
   $("pg").textContent = total ? `page ${page+1} of ${pages} · ${total} ${tab}` : "";
@@ -365,6 +373,20 @@ $("list").addEventListener("click", e => {
     e.preventDefault();
     showPlansFor(el.dataset.q);
   }
+});
+
+// History search box: case-insensitive substring filter on stored query text,
+// debounced like the library page's filter. Typing clears the deep-link query
+// filter — they are mutually exclusive (one "query" concept at a time).
+let hqTimer = null;
+$("hq").addEventListener("input", () => {
+  clearTimeout(hqTimer);
+  hqTimer = setTimeout(() => {
+    hq = $("hq").value.trim();
+    qfilter = "";
+    page = 0;
+    loadList();
+  }, 250);
 });
 
 // refresh whenever the tab regains focus, so the cloud never goes stale

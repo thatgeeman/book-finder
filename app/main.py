@@ -812,14 +812,15 @@ def diagnostics():
 
 @app.get("/api/plans")
 def plans(page: int = Query(0, ge=0), per_page: int = Query(5, ge=1, le=50),
-          tag: str = Query(""), query: str = Query("")):
+          tag: str = Query(""), query: str = Query(""), q: str = Query("")):
     """Reading-plan history (stored calls, never re-invokes the model).
 
     Optional ?query= filters to plans whose stored query normalises to the
     same value (lower+trim), matching has_plan's EXISTS so the deep-link
-    from a search card always resolves."""
+    from a search card always resolves. ?q= is the history search box's
+    case-insensitive substring filter — independent of the exact filter."""
     d = store.list_plans(page=page, per_page=per_page, tag=tag.strip(),
-                         query=query.strip())
+                         query=query.strip(), q=q.strip())
     for row in d.get("plans", []):
         meta = row.get("plan_meta") or {}
         row["plan_html"] = _linkify_refs(_md_html(row.get("plan") or ""),
@@ -834,9 +835,11 @@ def plans_tags():
 
 @app.get("/api/searches")
 def searches(page: int = Query(0, ge=0), per_page: int = Query(5, ge=1, le=50),
-             tag: str = Query("")):
-    """Search history; repeat queries re-served from here without re-searching."""
-    return store.list_searches(page=page, per_page=per_page, tag=tag.strip())
+             tag: str = Query(""), q: str = Query("")):
+    """Search history; repeat queries re-served from here without re-searching.
+    q= is a case-insensitive substring filter on the stored query text."""
+    return store.list_searches(page=page, per_page=per_page, tag=tag.strip(),
+                               q=q.strip())
 
 
 @app.get("/api/plan_status")
