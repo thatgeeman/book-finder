@@ -195,6 +195,23 @@ def test_plat1_reveal_uses_explorer_select_on_windows(tmp_path, monkeypatch):
         f"Windows reveal not implemented: {calls}"
 
 
+def test_main_debug_hook_survives_windows(monkeypatch):
+    """CI on windows-latest found this the hard way: app.main registers
+    faulthandler for SIGUSR1 at import time, but Windows has neither
+    faulthandler.register nor SIGUSR1 — the app could not even be imported
+    there. The hook must be capability-guarded, not platform-assumed."""
+    from app import main
+
+    assert hasattr(main, "_install_debug_hook"), \
+        "faulthandler registration must be a guardable function"
+    # simulate Windows: no SIGUSR1 in the signal module
+    monkeypatch.delattr(main._signal, "SIGUSR1", raising=False)
+    main._install_debug_hook()  # must not raise
+    # POSIX path still works when SIGUSR1 exists
+    monkeypatch.setattr(main._signal, "SIGUSR1", 10, raising=False)
+    main._install_debug_hook()  # must not raise
+
+
 def test_run_ps1_parses():
     """run.ps1 is Windows glue that cannot be executed on macOS/Linux; where
     PowerShell is installed, at least parse it so syntax errors can't slip in.

@@ -38,10 +38,18 @@ STATIC_DIR = Path(__file__).parent / "static"
 app = FastAPI(title="book-finder", docs_url="/api/docs", redoc_url=None)
 
 # Debug hook: `kill -USR1 <pid>` dumps all thread stacks to stderr.
+# Capability-guarded, not platform-assumed: Windows has neither
+# faulthandler.register nor SIGUSR1 (CI found the app failing to import there).
 import faulthandler as _faulthandler
 import signal as _signal
 
-_faulthandler.register(_signal.SIGUSR1)
+
+def _install_debug_hook() -> None:
+    if hasattr(_signal, "SIGUSR1"):
+        _faulthandler.register(_signal.SIGUSR1)
+
+
+_install_debug_hook()
 
 # Per-process token required on state-changing endpoints. It is only handed
 # out inside the served index page, which cross-origin pages cannot read
