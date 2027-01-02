@@ -94,6 +94,7 @@ details box with the HTTP status, latency, model reply, or the full error body.
 | `rag_dir` | `<books_dir>/.rag` | Index storage; keep inside the library to sync it |
 | `embedding_model` | `BAAI/bge-small-en-v1.5` | Changing forces a full re-index |
 | `host` / `port` | `127.0.0.1` / `8181` | Web server binding (no authentication) |
+| `allow_remote` | `false` | Serve to the LAN by binding a non-loopback host. Remote mode accepts IP-literal Host headers only — domain-name headers are rejected (DNS-rebinding protection). Hostname-based LAN access (e.g. `http://myserver.local:8181`) is **not** supported. |
 | `ingest.workers` | 2 | Parallel extraction processes (1 = serial) |
 | `llm.base_url` / `llm.api_key` / `llm.model` | OpenAI / empty / `gpt-4o-mini` | Optional agentic reading-path planner |
 
@@ -141,12 +142,18 @@ cloud drive; searching concurrently is safe.
 
 | Endpoint | Method | Description |
 |---|---|---|
-| `/api/search?q=…&k=12&llm=1` | GET | Chapter-level search |
+| `/api/search?q=…&k=12&llm=1` | GET | Chapter-level search (requires `X-Book-Finder-Token` header) |
 | `/api/status` | GET | Index stats, pending changes, ingestion state |
 | `/api/ingest?full=1` | POST | Start incremental (`full=0`) or full re-index |
 | `/api/ingest/status` | GET | Live ingestion progress |
 | `/api/reveal?path=…` | POST | Reveal a book in the file manager |
 | `/api/books/problematic` | GET | Books skipped/failed during ingestion |
+
+`/api/search` and live (non-history) `/api/report/pdf` require the
+`X-Book-Finder-Token` request header. The token is embedded in every served
+page as `<meta name="bf-token" content="…">` and read from there by the UI.
+History-based report downloads (`/api/report/pdf?kind=search&rid=…`) stay
+open — they are read-only with no LLM calls or side effects.
 
 ## Contributing
 

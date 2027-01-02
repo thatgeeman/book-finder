@@ -26,12 +26,24 @@ DEFAULTS = {
 }
 
 
+def _ensure_private_config(path) -> None:
+    """The config can hold the llm API key: keep it owner-only (multi-user
+    systems). Best-effort — on Windows file permissions are per-user
+    profile ACLs and os.chmod is limited; failures are ignored."""
+    try:
+        if Path(path).stat().st_mode & 0o077:
+            Path(path).chmod(0o600)
+    except OSError:
+        pass
+
+
 def _load_file_settings() -> dict:
     if not CONFIG_PATH.exists():
         example = PROJECT_ROOT / "config.example.yaml"
         if example.exists():
             try:
                 CONFIG_PATH.write_text(example.read_text())
+                _ensure_private_config(CONFIG_PATH)
                 print(f"[book-finder] created {CONFIG_PATH} from example — edit books_dir")
             except OSError:
                 pass
@@ -43,6 +55,7 @@ def _load_file_settings() -> dict:
             data = yaml.safe_load(fh) or {}
         if not isinstance(data, dict):
             raise ValueError("config.yaml must contain a mapping")
+        _ensure_private_config(CONFIG_PATH)  # self-heal any loose permissions at startup
         return data
     except Exception as exc:
         raise SystemExit(f"error reading {CONFIG_PATH}: {exc}")

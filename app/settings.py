@@ -159,6 +159,9 @@ def save_updates(updates: dict) -> dict:
             data[key] = val
     with config.CONFIG_PATH.open("w", encoding="utf-8") as fh:
         yaml.dump(data, fh)
+    # Tighten permissions immediately so a freshly created file is never
+    # world-readable even briefly (the key may have just been written to it).
+    config._ensure_private_config(config.CONFIG_PATH)
 
     # Recompute effective settings from the file we just wrote.
     watched = ["BOOKS_DIR", "RAG_DIR", "DB_PATH", "MATRIX_PATH", "EMBEDDING_MODEL",
@@ -209,12 +212,22 @@ def test_llm(payload: dict) -> dict:
     configured key is used."""
     base_url = str(payload.get("base_url") or config.LLM_BASE_URL).strip().rstrip("/")
     model = str(payload.get("model") or config.LLM_MODEL).strip()
+    # The saved key may only be used when the target matches the configured
+    # endpoint. A caller-chosen base_url must never receive the saved key —
+    # it could point at an attacker's server, turning test-llm into a key
+    # exfiltration vector.
+    configured_base = config.LLM_BASE_URL.rstrip("/")
+    target_matches_configured = (base_url == configured_base)
     if "api_key" in payload:
         key = str(payload["api_key"])
         key_used = "provided" if key else "none"
-    else:
+    elif target_matches_configured:
         key = config.LLM_API_KEY
         key_used = "saved" if key else "none"
+    else:
+        # Foreign endpoint: use the payload key if present, else the placeholder.
+        key = PLACEHOLDER_KEY
+        key_used = "none"
     if not base_url.startswith(("http://", "https://")):
         raise ValueError("llm.base_url must start with http:// or https://")
     if not model:

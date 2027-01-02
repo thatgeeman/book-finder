@@ -1,6 +1,7 @@
 """FastAPI app: search API, ingestion control, static UI."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import platform
 import re
@@ -69,20 +70,28 @@ if not ALLOW_REMOTE and HOST not in LOOPBACK_HOSTS:
 
 @app.middleware("http")
 async def host_guard(request: Request, call_next):
-    """Only answer requests addressed to loopback host names. This defeats
-    DNS-rebinding, where a hostile domain resolves to 127.0.0.1 and would
-    otherwise bypass CORS reading restrictions entirely."""
-    if ALLOW_REMOTE:
-        return await call_next(request)
+    """Only answer requests addressed to loopback or (in remote mode) IP-literal
+    hosts. This defeats DNS-rebinding: a hostile domain that resolves to our
+    IP arrives as a domain-name Host header, not an IP literal, and is rejected
+    here — never skipping this guard entirely. (See alert CWE-346.)"""
     # parse host without mangling IPv6 literals like [::1]:8181
     h = request.headers.get("host", "").lower().strip()
     if h.startswith("["):
         host = h.split("]")[0].lstrip("[")
     else:
         host = h.rsplit(":", 1)[0] if ":" in h else h
-    if host not in LOOPBACK_HOSTS:
-        return JSONResponse({"detail": "forbidden host"}, status_code=403)
-    return await call_next(request)
+    if host in LOOPBACK_HOSTS:
+        return await call_next(request)
+    if ALLOW_REMOTE:
+        # Remote mode still rejects domain-name Host headers: DNS rebinding
+        # arrives as a domain resolving to our IP; legitimate LAN clients use
+        # IP literals. (Never skip this guard — see alert CWE-346.)
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            return JSONResponse({"detail": "forbidden host"}, status_code=403)
+        return await call_next(request)
+    return JSONResponse({"detail": "forbidden host"}, status_code=403)
 
 
 def _as_int(val, default: int = 0) -> int:
@@ -542,9 +551,13 @@ def _run_search(q: str, k: int, llm: bool, refresh: bool,
         out["chunks_searched"] = chunks_now
     else:
         rewrites = []
-        if llm_available():
+        if llm_available()["available"]:
             # LLM-backed query rewriting: extra retrieval variants fused into
-            # the ranking (no-op when the model returns nothing usable)
+            # the ranking (no-op when the model returns nothing usable).
+            # Must check ["available"] — the dict itself is always truthy;
+            # without this field check every search ships the query text to the
+            # configured endpoint even when no LLM is configured, breaking the
+            # documented offline/no-cloud behaviour.
             from .llm import rewrite_query
             rewrites = rewrite_query(q)
         out = search(q, k=k, rewrites=rewrites, filters=filters)
@@ -596,7 +609,7 @@ def _run_search(q: str, k: int, llm: bool, refresh: bool,
     return out
 
 
-@app.get("/api/search")
+@app.get("/api/search", dependencies=[Depends(require_token)])
 def api_search(q: str = Query(..., min_length=1), k: int = Query(12, ge=1, le=50),
                llm: bool = Query(False), refresh: bool = Query(False),
                year_from: int | None = Query(None, ge=1900, le=2100),
@@ -650,7 +663,7 @@ def _report_from_out(out: dict, llm: bool, q: str = "") -> dict:
         "already_known": out.get("plan_already_known"),
         "refs": out.get("plan_refs") or _refs_from_groups(out.get("groups")),
         "model_label": (f"{LLM_MODEL} (agentic learning path)"
-                        if llm and llm_available() else "retrieval only (no LLM)"),
+                        if llm and llm_available()["available"] else "retrieval only (no LLM)"),
         "library_root": str(BOOKS_DIR),
         "commit": _git_commit(),
         "repo_url": REPO_URL,
@@ -697,7 +710,8 @@ def _report_from_history(kind: str, rid: int) -> dict | None:
 
 
 @app.get("/api/report/pdf")
-def report_pdf(q: str = Query(""), k: int = Query(12, ge=1, le=50),
+def report_pdf(request: Request,
+               q: str = Query(""), k: int = Query(12, ge=1, le=50),
                llm: bool = Query(False), refresh: bool = Query(False),
                year_from: int | None = Query(None, ge=1900, le=2100),
                year_to: int | None = Query(None, ge=1900, le=2100),
@@ -707,13 +721,25 @@ def report_pdf(q: str = Query(""), k: int = Query(12, ge=1, le=50),
                id: int = Query(-1, ge=0)):
     """Export a complete PDF report: provenance (repo, commit, model, time),
     the learning path, and references grouped by book with file paths. From a
-    live query, or from a stored history entry (kind=search|plan&rid=id)."""
+    live query, or from a stored history entry (kind=search|plan&rid=id).
+
+    History reports (kind=search|plan with a real rid) are intentionally
+    open — they are read-only with no LLM calls or side effects, so
+    browser-direct navigation (window.open, link clicks) just works.
+    Live query reports run a search and may call the LLM, so they require
+    the session token (same guard as /api/search)."""
     from .report import build_report_pdf
 
     rid = rid if rid > 0 else id
     if kind in ("search", "plan") and rid > 0:
+        # Read-only history export: no token required (no LLM, no side effects).
         data = _report_from_history(kind, rid)
     else:
+        # Live query: runs search and potentially calls the LLM — require token
+        # to prevent CSRF side effects (quota consumption, history writes).
+        tok = request.headers.get("x-book-finder-token") or ""
+        if not tok or not secrets.compare_digest(tok, TOKEN):
+            raise HTTPException(403, "missing or invalid session token")
         if not q.strip():
             raise HTTPException(400, "q is required (or kind + rid)")
         data = _report_from_out(
@@ -820,7 +846,7 @@ def history_enhance(payload: dict = Body(...)):
     """Enhance a stored plain search with an AI plan, reusing its stored
     retrieval (no rephrasing, no re-querying). The plan lands in the AI plans
     history; the search row is flagged enhanced."""
-    if not llm_available():
+    if not llm_available()["available"]:
         raise HTTPException(400, "no LLM configured")
     try:
         sid = int(payload.get("id", 0))
