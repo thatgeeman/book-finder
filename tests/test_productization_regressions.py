@@ -338,6 +338,10 @@ def test_prod7_run_sh_reports_port_conflict():
     """With the port occupied, run.sh used to exec uvicorn and die with
     '[Errno 48] Address already in use' and no recovery guidance. It must
     detect the conflict first and say what to do."""
+    # POSIX launcher; the Windows equivalent (run.ps1) is exercised
+    # end-to-end by the CI workflow's windows-latest job
+    if sys.platform == "win32":
+        pytest.skip("run.sh is a POSIX launcher")
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]

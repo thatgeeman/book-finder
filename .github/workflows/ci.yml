@@ -1,0 +1,125 @@
+name: CI
+
+# PRs verify on both platforms; main re-verifies after merge. Nothing runs on
+# feature-branch pushes outside a PR (avoids duplicate runs).
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        # git bash on Windows: identical script syntax on both runners
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: run.sh boots the app (Linux launcher end-to-end)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p "$RUNNER_TEMP/books"
+          export BOOKS_DIR="$RUNNER_TEMP/books"
+          export RAG_DIR="$RUNNER_TEMP/rag"
+          # first run: checkout has no config.yaml → bootstrap and exit 1 (by design)
+          ./run.sh > server1.log 2>&1 || true
+          test -f config.yaml || { echo "FAIL: config.yaml bootstrap"; cat server1.log; exit 1; }
+          echo "config bootstrap OK"
+          # second run: builds the venv, installs deps, serves (minutes)
+          ./run.sh > server2.log 2>&1 &
+          SERVER_PID=$!
+          UP=0
+          for i in $(seq 1 90); do
+            if curl -sf --max-time 3 http://127.0.0.1:8181/api/status >/dev/null 2>&1; then UP=1; break; fi
+            if ! kill -0 $SERVER_PID 2>/dev/null; then echo "FAIL: run.sh exited early"; cat server2.log; exit 1; fi
+            sleep 5
+          done
+          test $UP -eq 1 || { echo "FAIL: API never came up"; tail -30 server2.log; exit 1; }
+          echo "API UP on Linux"
+          curl -s http://127.0.0.1:8181/api/status | head -c 200; echo
+          READY=0
+          for i in $(seq 1 48); do
+            if curl -s http://127.0.0.1:8181/api/status | grep -q '"model_ready":true'; then READY=1; break; fi
+            sleep 5
+          done
+          test $READY -eq 1 || { echo "FAIL: startup model probe never completed"; exit 1; }
+          echo "MODEL READY (startup probe works)"
+          # the point of the platform batch: cache under RAG_DIR, never /tmp
+          test -d "$RAG_DIR/model_cache" || { echo "FAIL: model not cached under RAG_DIR"; exit 1; }
+          if [ -d /tmp/fastembed_cache ]; then echo "FAIL: model cached in /tmp (the reboot bug)"; exit 1; fi
+          echo "MODEL CACHE OK: under RAG_DIR, /tmp untouched"
+          # a second instance must detect the running one and exit with guidance
+          RC=0
+          ./run.sh > server3.log 2>&1 || RC=$?
+          test $RC -eq 1 || { echo "FAIL: second instance rc=$RC"; cat server3.log; exit 1; }
+          grep -q "already running" server3.log || { echo "FAIL: no running-instance message"; cat server3.log; exit 1; }
+          echo "PORT CONFLICT DETECTED OK"
+          kill $SERVER_PID 2>/dev/null || true
+
+      - name: run.ps1 boots the app (Windows launcher end-to-end)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          $env:BOOKS_DIR = "$env:RUNNER_TEMP\books"
+          $env:RAG_DIR = "$env:RUNNER_TEMP\rag"
+          New-Item -ItemType Directory -Path $env:BOOKS_DIR -Force | Out-Null
+          # Run with *Windows PowerShell 5.1* (not pwsh 7) — run.ps1 targets 5.1.
+          # First run: config.yaml bootstrap, exits 1 by design.
+          & powershell -ExecutionPolicy Bypass -File .\run.ps1
+          if (-not (Test-Path config.yaml)) { "FAIL: config.yaml bootstrap"; exit 1 }
+          "config bootstrap OK"
+          # Second run: venv + deps + serve, in the background (minutes)
+          $p = Start-Process powershell -ArgumentList '-ExecutionPolicy','Bypass','-File','.\run.ps1' -PassThru -NoNewWindow -RedirectStandardOutput srv.out.log -RedirectStandardError srv.err.log
+          $ok = $false
+          for ($i = 0; $i -lt 90; $i++) {
+            if ($p.HasExited) { "FAIL: run.ps1 exited early (rc=$($p.ExitCode))"; Get-Content srv.err.log -Tail 20; Get-Content srv.out.log -Tail 20; exit 1 }
+            try {
+              $r = Invoke-WebRequest -Uri "http://127.0.0.1:8181/api/status" -UseBasicParsing -TimeoutSec 3 -ErrorAction Stop
+              if ($r.StatusCode -eq 200) { $ok = $true; break }
+            } catch { }
+            Start-Sleep -Seconds 5
+          }
+          if (-not $ok) { "FAIL: API never came up"; Get-Content srv.out.log -Tail 30; exit 1 }
+          "API UP on Windows (via Windows PowerShell 5.1)"
+          $ready = $false
+          for ($i = 0; $i -lt 48; $i++) {
+            try {
+              $j = Invoke-RestMethod -Uri "http://127.0.0.1:8181/api/status" -TimeoutSec 3
+              if ($j.model_ready) { $ready = $true; break }
+            } catch { }
+            Start-Sleep -Seconds 5
+          }
+          if (-not $ready) { "FAIL: startup model probe never completed"; exit 1 }
+          "MODEL READY (startup probe works on Windows)"
+          if (-not (Test-Path "$env:RAG_DIR\model_cache")) { "FAIL: model not cached under RAG_DIR"; exit 1 }
+          "MODEL CACHE OK: under RAG_DIR"
+          # A second instance must detect the running one and exit with guidance
+          $out2 = & powershell -ExecutionPolicy Bypass -File .\run.ps1 2>&1
+          $rc2 = $LASTEXITCODE
+          if ($rc2 -eq 1 -and ($out2 -match 'already running')) { "PORT CONFLICT DETECTED OK" }
+          else { "FAIL port conflict: rc=$rc2"; ($out2 | Out-String); exit 1 }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+
+      - name: Pytest suite
+        run: python -m pytest tests/ -q
+
+      - name: Smoke test (fixture corpus end-to-end)
+        run: |
+          python tests/make_fixtures.py "$RUNNER_TEMP/bf-fixtures"
+          rm -rf "$RUNNER_TEMP/.rag-test"
+          BOOKS_DIR="$RUNNER_TEMP/bf-fixtures" RAG_DIR="$RUNNER_TEMP/.rag-test" python tests/smoke_test.py
