@@ -187,8 +187,16 @@ class TestSwap:
         staging = upgrade_env["staging"]
         _make_db(live_db := live_rag / "books.db", "live")
         _make_db(staging / "books.db", "new")
-        with sqlite3.connect(live_db) as c:
-            c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '3')")
+        # explicit commit+close: `with sqlite3.connect(...)` commits on exit
+        # but never closes — the lingering handle blocks the swap's rename of
+        # this very file on Windows (WinError 32)
+        meta_conn = sqlite3.connect(live_db)
+        try:
+            meta_conn.execute(
+                "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '3')")
+            meta_conn.commit()
+        finally:
+            meta_conn.close()
         (live_rag / "vectors.npz").write_bytes(b"OLDNPZ")
         (staging / "vectors.npz").write_bytes(b"NEWNPZ")
         (live_rag / "model_cache").mkdir()
