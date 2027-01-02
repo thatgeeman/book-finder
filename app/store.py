@@ -215,12 +215,15 @@ def is_cloud_placeholder(path) -> bool:
     if platform.system() != "Darwin":
         return False
     try:
-        r = subprocess.run(
-            ["xattr", "-p", "com.apple.icloud.itemIsPlaceholder", str(path)],
-            capture_output=True, timeout=1)
-        return r.returncode == 0
+        # os.getxattr, not the xattr binary: this runs for every scanned file
+        # AND on every /api/status poll (the diff is a full scan) — a
+        # subprocess per file made large cloud-synced libraries crawl (the UI
+        # hung on an empty library while status requests never completed).
+        # The syscall is microseconds and independent of PATH resolution.
+        os.getxattr(str(path), "com.apple.icloud.itemIsPlaceholder")
+        return True
     except Exception:
-        return False
+        return False  # ENODATA (xattr absent = normal), ENOTSUP, unreadable…
 
 
 def chunk_count() -> int:
