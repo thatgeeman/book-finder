@@ -179,8 +179,9 @@
   </div>
   <div class="stats" id="stats"></div>
 
-  <!-- shadow re-index window badge: the upgrade state is visible, not mysterious -->
-  <div id="iuBadge" style="display:none;margin:0 0 10px;padding:5px 12px;border:1px solid var(--accent);border-radius:14px;font-size:12.5px;background:rgba(110,168,254,.10)"></div>
+  <!-- shadow re-index window badge: the upgrade state is visible, not
+       mysterious; spaced clear of the stats row above and the search below -->
+  <div id="iuBadge" style="display:none;margin:12px 0 16px;padding:7px 14px;border:1px solid var(--accent);border-radius:14px;font-size:12.5px;background:rgba(110,168,254,.10)"></div>
 
   <!-- first-run guidance: shown when books_dir doesn't exist (the default
        ~/books usually doesn't) so an empty search page isn't a dead end -->
@@ -314,8 +315,20 @@ async function refreshStatus(){
         iuEl.style.display = "none";
       }
     }
+    // both ingest buttons write to the index — refused during the re-index
+    // window; disable up front with a reason instead of letting a click 409
+    window._iuReadonly = (iu.state === "building" || iu.state === "ready");
+    const rwTitle = window._iuReadonly
+      ? "Re-index in progress — read-only until the new index is applied" : "";
+    $("resync").disabled = window._iuReadonly;
+    $("resync").title = rwTitle || "Scan for new, changed or removed books";
+    $("rebuild").disabled = window._iuReadonly;
+    $("rebuild").title = rwTitle || "Re-index every book from scratch";
     const p = s.pending.new + s.pending.changed;
-    $("pending").textContent = p ? ` (${p} new)` : "";
+    // "pending", not "new": the count covers new + changed books — labelling
+    // them all "new" read as phantom duplicates (e.g. a forced-reingest
+    // migration marks every book changed, and that is not "new")
+    $("pending").textContent = p ? ` (${p} pending)` : "";
     $("pending").className = p ? "pill warn" : "";
     $("llmstate").textContent = s.llm.available ? `(${s.llm.model} ✓)` : "(configure llm in config.yaml)";
     $("llmstate").title = s.llm.available ? s.llm.base_url : (s.llm.error || "");
@@ -336,7 +349,9 @@ function updateProgress(st){
     $("resync").disabled = true;
     $("stopsync").style.display = "inline";
   } else {
-    $("resync").disabled = false;
+    // the re-index window keeps the ingest buttons disabled (set in
+    // refreshStatus); an idle ingestion state must not re-enable them
+    $("resync").disabled = !!window._iuReadonly;
     $("stopsync").style.display = "none";
     if (st.state === "stopped"){
       $("progress").style.display = "block";

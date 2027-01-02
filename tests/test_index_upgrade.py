@@ -272,3 +272,17 @@ class TestReadOnlyMode:
             assert "index_upgrade" in g.json()
         finally:
             store.set_readonly(False)
+
+    def test_ui_labels_pending_and_guards_ingest_buttons(self, upgrade_env):
+        """Round-trip guard on the SERVED page (not a behavior catcher): the
+        resync pill must say 'pending' — labelling new+changed books 'new'
+        read as phantom duplicates (e.g. a forced-reingest migration marks
+        every book changed) — and the ingest buttons must carry the
+        read-only-window disable logic instead of letting clicks 409."""
+        from fastapi.testclient import TestClient
+        from app.main import app
+        client = TestClient(app, base_url="http://127.0.0.1:8181")
+        html = client.get("/").text
+        assert "(${p} pending)" in html, "resync pill mislabels new+changed as 'new'"
+        assert "(${p} new)" not in html
+        assert "_iuReadonly" in html, "ingest buttons lack the read-only disable guard"
