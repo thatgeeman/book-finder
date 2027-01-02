@@ -8,6 +8,7 @@ writes are refused (read-only mode) and internal persistence is skipped.
 
 Red-first: written against the unpatched codebase (no index_upgrade module).
 """
+import gc
 import json
 import os
 import sqlite3
@@ -55,11 +56,17 @@ def _make_db(path: Path, marker: str) -> int:
         book = BookContent(title="T", authors="A", fmt="pdf", page_count=1,
                            chunks=[Chunk(chapter="C", chapter_idx=0, page_start=1,
                                          page_end=1, text=f"{marker} body text")])
-        with store.connect() as conn:
+        # Explicit close: Windows refuses to rename a file with an open
+        # handle (WinError 32), and `with conn:` only ends the transaction.
+        conn = store.connect()
+        try:
             book_id, _ = store.save_book(conn, "book.pdf", 1.0, 10, book, v)
+        finally:
+            conn.close()
         return book_id
     finally:
         store.DB_PATH, store.MATRIX_PATH = old_path, old_matrix
+        gc.collect()  # close any cycle-held connections before renames
 
 
 def _manifest(staging: Path, **kw):
@@ -110,6 +117,10 @@ class TestUpgradeState:
         proc.wait()
         _manifest(upgrade_env["staging"], state="building", pid=proc.pid)
         (upgrade_env["staging"] / "books.db").write_bytes(b"x")
+        # age the manifest past the heartbeat window: the pid probe is
+        # POSIX-only, so on Windows the (stale) mtime is what says "dead"
+        stale = time.time() - 300
+        os.utime(upgrade_env["staging"] / "state.json", (stale, stale))
         assert index_upgrade.get_state() == "upgrade_needed"
 
     def test_ready_when_manifest_ready_and_db_present(self, upgrade_env, monkeypatch):

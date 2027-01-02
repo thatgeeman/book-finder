@@ -111,7 +111,10 @@ def live_schema_version() -> int | None:
 
 
 def _pid_alive(pid: int) -> bool:
-    if pid <= 0:
+    """POSIX-only liveness probe. On Windows os.kill has no safe 'signal 0'
+    semantics (0 == CTRL_C_EVENT there), so Windows liveness falls back to the
+    manifest heartbeat (the worker rewrites it every ~30s)."""
+    if pid <= 0 or os.name == "nt":
         return False
     try:
         os.kill(pid, 0)
@@ -120,6 +123,30 @@ def _pid_alive(pid: int) -> bool:
         return False
     except PermissionError:
         return True  # exists, just not ours
+
+
+_BUILDER_STALE_SECONDS = 120  # worker heartbeat is ~30s; 4x margin
+
+
+def _manifest_fresh() -> bool:
+    try:
+        return (time.time() - manifest_path().stat().st_mtime
+                < _BUILDER_STALE_SECONDS)
+    except OSError:
+        return False
+
+
+def _retry_io(op, *args, attempts: int = 5):
+    """Windows can briefly report a just-closed file as 'in use' (WinError
+    32); retry briefly instead of failing a swap. On POSIX one attempt
+    suffices, so this is harmless there."""
+    for i in range(attempts):
+        try:
+            return op(*args)
+        except OSError:
+            if i == attempts - 1:
+                raise
+            time.sleep(0.2 * (i + 1))
 
 
 def get_state() -> str:
@@ -131,7 +158,7 @@ def get_state() -> str:
         if man.get("state") == STATE_READY and (staging_dir() / "books.db").exists():
             return STATE_READY
         if (man.get("state") == STATE_BUILDING
-                and _pid_alive(int(man.get("pid") or 0))):
+                and (_pid_alive(int(man.get("pid") or 0)) or _manifest_fresh())):
             return STATE_BUILDING
     return STATE_UPGRADE_NEEDED
 
@@ -176,7 +203,7 @@ def recover_interrupted_swap() -> None:
         return
     live = rag / "books.db"
     if not live.exists():
-        prev.rename(live)
+        _retry_io(Path.rename, prev, live)
         # The rename broke the WAL sidecar pairing: reattach -wal to the
         # renamed file so SQLite recovers any commits still in it, then fold
         # them in. A stale -shm is rebuilt by SQLite and only confuses — drop
@@ -184,7 +211,7 @@ def recover_interrupted_swap() -> None:
         # some SQLite builds fail the next open with a disk I/O error.)
         wal = rag / "books.db.prev-wal"
         if wal.exists():
-            wal.rename(rag / "books.db-wal")
+            _retry_io(Path.rename, wal, rag / "books.db-wal")
         shm = rag / "books.db.prev-shm"
         if shm.exists():
             shm.unlink()
@@ -240,12 +267,12 @@ def apply_ready_shadow() -> None:
         # fold any WAL into the main file first: the moved-aside copy must be
         # complete, and the new db must not inherit orphaned -wal/-shm sidecars
         _checkpoint(live_db)
-        live_db.rename(prev)
+        _retry_io(Path.rename, live_db, prev)
         for suffix in ("-wal", "-shm"):
             side = rag / f"books.db{suffix}"
             if side.exists():
                 side.unlink()
-    os.replace(new_tmp, live_db)
+    _retry_io(os.replace, new_tmp, live_db)
     log("new index in place")
 
     # vectors.npz: the staged one if the build produced it, else drop the
@@ -256,10 +283,10 @@ def apply_ready_shadow() -> None:
     if src_npz.exists():
         _copy_file(src_npz, rag / ".vectors.npz.new")
         if live_npz.exists():
-            live_npz.rename(old_npz_prev)
-        os.replace(rag / ".vectors.npz.new", live_npz)
+            _retry_io(Path.rename, live_npz, old_npz_prev)
+        _retry_io(os.replace, rag / ".vectors.npz.new", live_npz)
     elif live_npz.exists():
-        live_npz.rename(old_npz_prev)
+        _retry_io(Path.rename, live_npz, old_npz_prev)
 
     # model cache: the staged copy is complete (the worker downloaded it)
     src_model = staging / "model_cache"
