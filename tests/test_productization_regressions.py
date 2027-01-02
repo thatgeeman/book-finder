@@ -283,6 +283,53 @@ def test_plat4_load_vectors_skips_placeholder_npz(fresh_store, monkeypatch):
         "DB rebuild path must still return the indexed books"
 
 
+def test_plat4_placeholder_check_never_spawns_subprocess(fresh_store, monkeypatch):
+    """The placeholder check runs for EVERY scanned file — and compute_diff()
+    (a full scan) runs on every /api/status poll. A subprocess per file made
+    scans of a large cloud-synced library crawl (minutes; the UI hung on
+    'empty library' while the requests never completed). The detector must be
+    a direct syscall (os.getxattr), never a subprocess."""
+    import types
+    for i in range(5):
+        (fresh_store / f"book{i}.pdf").write_bytes(b"%PDF-1.4 fake")
+    monkeypatch.setattr(store.platform, "system", lambda: "Darwin")
+    calls = []
+    monkeypatch.setattr(store.subprocess, "run",
+                        lambda *a, **k: (calls.append(a),
+                                         types.SimpleNamespace(returncode=1))[1])
+    found = ingest.scan_files()
+    assert len(found) == 5
+    assert calls == [], \
+        f"is_cloud_placeholder spawned {len(calls)} subprocesses for 5 files"
+
+
+def test_plat4_is_cloud_placeholder_semantics_via_getxattr(fresh_store, monkeypatch):
+    """The real detector (no monkeypatching of the function itself): True when
+    the placeholder xattr is present, False when absent — queried through
+    os.getxattr with the exact xattr name, so a real evicted stub is caught."""
+    import types
+    p = fresh_store / "f.pdf"
+    p.write_bytes(b"x")
+    monkeypatch.setattr(store.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(store.subprocess, "run",
+                        lambda *a, **k: types.SimpleNamespace(returncode=1))
+    queried = []
+
+    def present(path, name, *a):
+        queried.append(name)
+        return b"\x01"
+
+    monkeypatch.setattr(store.os, "getxattr", present, raising=False)
+    assert store.is_cloud_placeholder(p) is True
+    assert queried == ["com.apple.icloud.itemIsPlaceholder"]
+
+    def absent(path, name, *a):
+        raise OSError(60, "ENODATA")  # xattr not set: the normal case
+
+    monkeypatch.setattr(store.os, "getxattr", absent, raising=False)
+    assert store.is_cloud_placeholder(p) is False
+
+
 # ---------------------------------------------------------------------------
 # prod-5 — model download is invisible; /api/status has no model_ready
 # ---------------------------------------------------------------------------
