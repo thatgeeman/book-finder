@@ -218,13 +218,22 @@ async function loadCloud(){
   const max = Math.max(1, ...d.tags.map(t => t.count));
   $("cloud").innerHTML = d.tags.map(t => {
     const sz = 11 + Math.round(8 * t.count / max);
-    const js = JSON.stringify({everywhere: true, topic: t.tag}).replace(/"/g, "&quot;");
+    // Topic values from the LLM must not be interpolated into onclick strings —
+    // store them in data attributes and dispatch via a delegated listener below.
+    const payload = JSON.stringify({everywhere: true, topic: t.tag});
     return `<span class="tag ${t.tag===tag?'active':''}" style="font-size:${sz}px"
-     ><span onclick="setTag('${t.tag.replace(/'/g,"\\'")}')" title="Filter history by this tag">${esc(t.tag)}</span>` +
+     ><span data-act="settag" data-topic="${esc(t.tag)}" title="Filter history by this tag">${esc(t.tag)}</span>` +
      ` <sup>${t.count}</sup><span class="x" title="remove from all history"
-     onclick='removeTopic(${js}, event)'>×</span></span>`;
+     data-act="rmtopic" data-payload="${esc(payload)}">×</span></span>`;
   }).join("");
 }
+
+$("cloud").addEventListener("click", e => {
+  const el = e.target.closest("[data-act]");
+  if (!el) return;
+  if (el.dataset.act === "settag") setTag(el.dataset.topic);
+  else if (el.dataset.act === "rmtopic") removeTopic(JSON.parse(el.dataset.payload), e);
+});
 function setTag(t){ tag = (tag === t) ? "" : t; page = 0; loadCloud(); loadList(); }
 function setTab(t){ tab = t; page = 0;
   $("tab-searches").classList.toggle("active", t==="searches");
@@ -237,9 +246,10 @@ function go(d){ const np = page + d;
 function topicChips(topics, payload){
   return (topics||[]).map(t => {
     const p = Object.assign({}, payload, {topic: t});
-    const js = JSON.stringify(p).replace(/"/g, "&quot;");
+    // Topic values from the LLM must not land in onclick strings — use data
+    // attributes; the delegated listener on #list handles them.
     return `<span class="tag" style="font-size:11px" title="tag">${esc(t)}` +
-      `<span class="x" title="remove from this entry" onclick='removeTopic(${js}, event)'>×</span></span>`;
+      `<span class="x" title="remove from this entry" data-act="rmtopic" data-payload="${esc(JSON.stringify(p))}">×</span></span>`;
   }).join(" ");
 }
 function searchCard(s){
@@ -310,6 +320,14 @@ async function loadList(){
   $("prev").disabled = page === 0;
   $("next").disabled = (page+1) * PER >= total;
 }
+
+// Delegated listener for topic-chip remove buttons inside the cards list.
+// topic payloads from the LLM land in data-payload, not in onclick strings.
+$("list").addEventListener("click", e => {
+  const el = e.target.closest("[data-act='rmtopic']");
+  if (!el) return;
+  removeTopic(JSON.parse(el.dataset.payload), e);
+});
 
 // refresh whenever the tab regains focus, so the cloud never goes stale
 document.addEventListener("visibilitychange", () => {
