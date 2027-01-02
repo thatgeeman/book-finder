@@ -252,3 +252,8 @@ to **Done** as they land; keep this file current with the code.
       keeps serving read-only; atomic swap + timestamped backups at next
       launch; crash-safe recovery; SCHEMA_VERSION v3 supersedes the in-place
       mtime=-1 migration; read-only badge + 409 on writes during the window
+- [x] macOS in the CI matrix (`macos-15-intel` — the oldest Intel image GitHub
+      still offers; hosted macOS 12/13 images are retired, macOS ≥ 12 is the
+      support floor): run.sh e2e + pytest + smoke now verify on Linux, Windows,
+      and macOS. run.sh was already POSIX-portable (md5 fallback, lsof, Intel
+      Mac Python guard); the launcher e2e step now runs on any non-Windows OS
