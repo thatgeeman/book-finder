@@ -99,6 +99,9 @@
   <input id="llm_api_key" type="password" spellcheck="false" autocomplete="off">
   <div class="hint" id="keyhint"></div>
   <div class="checkline"><input id="clear_key" type="checkbox"><span>remove the stored key on save</span></div>
+  <!-- the key lands in config.yaml as plaintext: if that folder is cloud-synced
+       or backed up, an env var keeps it off disk entirely -->
+  <div class="hint">The key is stored in plaintext in <code>config.yaml</code>. If this project folder is synced to iCloud/Dropbox or backed up to cloud storage, prefer the <code>LLM_API_KEY</code> environment variable (e.g. set in your shell profile) — it is never written to disk.</div>
 
   <h2>Missing books</h2>
   <div id="missingbox" class="hint">Indexed books whose files are gone from disk. Their content stays searchable; relink them to a re-downloaded file, or they restore automatically if the file returns.</div>

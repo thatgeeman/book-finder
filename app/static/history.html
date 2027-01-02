@@ -390,7 +390,7 @@ function rdRender(doc){
     <div class="rdtags">${chips}${manual}
       <button class="rdchip add" data-act="rdadd" title="add your own tag">＋ tag</button></div>
     <div class="rdacts">
-      <button class="rdact" data-act="rdreveal" title="Show the file in Finder">open location</button>
+      <button class="rdact" data-act="rdreveal" title="Show the file in your file manager">open location</button>
       <button class="rdact" data-act="rdcopy" title="Copy the file path">copy path</button>
       <button class="rdact" data-act="rdlib" title="Open this book in the library page">show in library</button>
       ${RD.n && document.getElementById("bfref-" + RD.n)
@@ -452,7 +452,7 @@ document.addEventListener("click", e => {
   const act = el.dataset.act;
   if (act === "rdreveal")
     rdPost(`/api/reveal?path=${encodeURIComponent(RD.path)}`).then(r =>
-      toast(r.ok ? "Revealing in Finder…" : "Could not reveal file"));
+      toast(r.ok ? "Revealing in file manager…" : "Could not reveal file"));
   else if (act === "rdcopy") rdCopy();
   else if (act === "rdjump") rdJump();
   else if (act === "rdretry") rdRetry();

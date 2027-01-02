@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import json
+import platform
 import re
 import secrets
+import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -26,7 +29,7 @@ from .config import (
 )
 from . import config as _config
 from . import settings as app_settings
-from .ingest import JOB, compute_diff, missing_suggestions
+from .ingest import JOB, compute_diff, get_embedding_model, missing_suggestions
 from .llm import llm_available
 from .search import is_boilerplate, search
 
@@ -44,6 +47,10 @@ _faulthandler.register(_signal.SIGUSR1)
 # out inside the served index page, which cross-origin pages cannot read
 # (CORS); the host guard below additionally blocks DNS-rebinding access.
 TOKEN = secrets.token_urlsafe(24)
+
+# Set by the startup model probe once the embedding model is loaded; exposed
+# via /api/status so the UI can explain the one-time model download.
+_MODEL_READY = False
 
 if not ALLOW_REMOTE and HOST not in LOOPBACK_HOSTS:
     raise SystemExit(
@@ -85,6 +92,26 @@ def require_token(x_book_finder_token: str | None = Header(None)) -> None:
 
 @app.on_event("startup")
 def startup():
+    # an evicted books.db blocks every query until it downloads from iCloud —
+    # say so in the log rather than looking like a hung server
+    if store.DB_PATH.exists() and store.is_cloud_placeholder(store.DB_PATH):
+        print("[book-finder] WARNING: the index database is a cloud placeholder "
+              "(not yet downloaded locally); startup may block until it syncs. "
+              "Consider excluding .rag from iCloud sync.", flush=True)
+
+    # the embedding model is a ~64 MB download on first use; probe it in the
+    # background so /api/status can tell the UI what's happening instead of
+    # leaving the first search or sync looking frozen
+    def warm_model():
+        global _MODEL_READY
+        try:
+            get_embedding_model()
+            _MODEL_READY = True
+        except Exception as e:
+            print(f"[book-finder] embedding model not ready yet: "
+                  f"{type(e).__name__}: {e}", flush=True)
+
+    threading.Thread(target=warm_model, daemon=True).start()
     store.init_db()
     try:
         from .llm import LOG_PATH
@@ -92,7 +119,6 @@ def startup():
         store.backfill_plans_from_jsonl(LOG_PATH)
     except Exception:
         pass
-    import threading
 
     def backfill_book_tags():
         from .text_utils import book_tags
@@ -405,6 +431,9 @@ def status():
         "books_dir_exists": BOOKS_DIR.exists(),
         "rag_dir": str(RAG_DIR),
         "embedding_model": EMBEDDING_MODEL,
+        # the startup probe sets this once the (one-time ~64 MB) model is
+        # loaded; the UI shows "Downloading embedding model…" until then
+        "model_ready": _MODEL_READY,
         "db": store.stats(),
         "pending": {"new": len(diff["new"]), "changed": len(diff["changed"]),
                     "missing": len(diff["missing"]), "moved": len(diff["moved"])},
@@ -694,7 +723,14 @@ def reveal(path: str = Query(...)):
     full = (BOOKS_DIR / path).resolve()
     if BOOKS_DIR not in full.parents or not full.exists():
         raise HTTPException(404, "file not found on disk")
-    subprocess.Popen(["open", "-R", str(full)])
+    # `open -R` is macOS-only — on Linux it raised FileNotFoundError (a 500
+    # on every "open location" click). xdg-open has no "select this file"
+    # mode, so open the containing directory; headless setups get a no-op.
+    system = platform.system()
+    if system == "Darwin":
+        subprocess.Popen(["open", "-R", str(full)])
+    elif system == "Linux" and shutil.which("xdg-open"):
+        subprocess.Popen(["xdg-open", str(full.parent)])
     return {"revealed": str(full)}
 
 

@@ -24,6 +24,14 @@ Ask *"which chapter of which book covers breadth-first search?"* and get back th
 - macOS or Linux
 - Python 3.10–3.13 (on Intel Macs prefer 3.12 or older — onnxruntime ships
   no Intel-Mac wheels for 3.13; `run.sh` selects a suitable interpreter)
+- x86_64 is the well-trodden path; ARM Linux (Raspberry Pi, Graviton) is
+  untested — dependency wheels exist for aarch64, but a missing wheel means a
+  30–60 minute source build that needs a C++ toolchain
+- **Windows (WSL2):** run `./run.sh` from a WSL2 shell and set `books_dir` to
+  a WSL path (e.g. `/mnt/c/Users/you/books`) — the index stores forward-slash
+  relative paths, so mixing Windows and WSL path forms makes books look
+  missing. The UI at http://127.0.0.1:8181 is reachable from the Windows host;
+  "open location" is not supported in headless WSL.
 
 ## Quick start
 
@@ -38,6 +46,28 @@ press **resync** to build the index. Indexing is a one-time cost proportional
 to library size; subsequent syncs are incremental. A running sync can be
 halted with **stop** (committed books stay indexed), which is also the way to
 apply ingestion-related setting changes promptly.
+
+> **Downloaded a ZIP instead of `git clone`?** macOS quarantines files from
+> downloaded archives and refuses to run the script until you clear it once:
+> `xattr -d com.apple.quarantine run.sh`
+
+## Run at login (optional)
+
+`./run.sh` in a terminal works, but the server stops when the terminal closes.
+To run book-finder in the background — starting at login and restarting after
+crashes:
+
+```bash
+./extras/install-service.sh /path/to/book-finder
+```
+
+- **macOS:** installs a per-user launchd agent; logs at
+  `<install dir>/logs/server.log`.
+- **Linux:** installs a systemd user unit; logs via
+  `journalctl --user -u book-finder`.
+
+Run `./run.sh` manually once first so the venv and `config.yaml` exist. The
+installer prints the exact stop/uninstall commands it used.
 
 ## Configuration
 
@@ -63,6 +93,11 @@ details box with the HTTP status, latency, model reply, or the full error body.
 Every key can also be overridden with an environment variable (`BOOKS_DIR`,
 `RAG_DIR`, `EMBEDDING_MODEL`, `HOST`, `PORT`, `ALLOW_REMOTE`, `LLM_BASE_URL`,
 `LLM_API_KEY`, `LLM_MODEL`). `OPENAI_API_KEY` is honored as a fallback key.
+
+> The llm API key is stored in plaintext in `config.yaml` — gitignored, but
+> Spotlight-indexed and cloud-backed-up like any other file in the folder. If
+> that's a concern, set the `LLM_API_KEY` environment variable instead (e.g.
+> in your shell profile); it is never written to disk.
 
 To keep using a local Ollama model for plans, set
 `base_url: http://localhost:11434/v1` and leave `api_key` empty.
@@ -145,6 +180,10 @@ search relevance and incremental resync against a small fixture corpus.
   `/api/books/problematic`)
 - EPUB chapter boundaries are heuristic for books with flat markup
 - The library is opened read-only; ingestion never modifies book files
+- iCloud "Optimise Mac Storage" evicts files to the cloud and blocks reads
+  until they re-download; book-finder skips placeholders when scanning and
+  warns at startup, but the robust setup is excluding `.rag` from sync or
+  pointing `rag_dir` outside the iCloud folder
 
 ## License
 
