@@ -181,7 +181,9 @@ def test_issue3_fast_path_does_not_pay_a_db_roundtrip_per_call(fresh_store, monk
     elapsed = time.time() - t0
 
     # buggy: 4 × 0.15s = 0.6s+. fixed: one 0.15s refill, the rest in-memory.
-    assert elapsed < 0.35, f"fast path paid {elapsed:.2f}s in DB round-trips"
+    # 0.5s threshold (not closer to the fixed side) so loaded CI runners with
+    # scheduling jitter still pass; the buggy side's 0.6s floor stays above it.
+    assert elapsed < 0.5, f"fast path paid {elapsed:.2f}s in DB round-trips"
 
 
 def test_issue3_commits_stay_immediately_visible(fresh_store):
