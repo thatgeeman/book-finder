@@ -34,6 +34,20 @@ to **Done** as they land; keep this file current with the code.
 - [ ] Additional formats: `.djvu`, `.mobi` (register in `BOOK_EXTENSIONS` +
       a parser in `extractor.py`)
 - [ ] Debounced search-as-you-type + `/` keyboard shortcut to focus the input
+- [ ] Extraction cache so re-indexes stop re-parsing books: store each book's
+      extracted content (chapters/chunks/page ranges) under
+      `<index_backup_dir>/extract-cache/`, keyed by sha256(file contents) plus
+      an `EXTRACT_VERSION` stamp that bumps whenever extraction output changes
+      (without it, a stale cache would silently serve old text — the exact
+      failure the mtime=-1 migration existed to prevent). The shadow worker
+      checks the cache before extracting; miss → extract + populate. Plus a
+      seed-from-current-index utility (the chunks table already stores the full
+      extraction), so the next rebuild hits cache with no warm-up pass. Turns
+      structural-only bumps from hours of re-parsing into embed-only rebuilds;
+      the reading-order fix above forces one unavoidable re-extract that warms
+      everything. Trade-off: a few hundred MB of local disk for a large library.
+      Phase 2: embedding cache keyed on (chunk text hash, model) — then
+      structural rebuilds are near-instant (no ONNX at all)
 
 ## Planned: graph evaluation & book metadata
 
