@@ -104,9 +104,12 @@ def connect() -> sqlite3.Connection:
 _FTS_CHECKED = False
 
 # Bump when the schema changes shape OR when extraction output changes for
-# already-indexed books: init_db force-reingests (mtime=-1) anything indexed
-# under an older version, because the file-based diff can't see the change.
-SCHEMA_VERSION = 2
+# already-indexed books. Version upgrades are NOT handled here anymore:
+# app.index_upgrade owns them (shadow re-index — build a replacement index
+# out-of-place, swap it in at startup, freeze the live DB read-only meanwhile).
+# v3: shadow re-index introduced; the old in-place mtime=-1 re-ingest marks
+# are superseded by the swap flow.
+SCHEMA_VERSION = 3
 
 
 def init_db():
@@ -155,22 +158,52 @@ def init_db():
                     "INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')").fetchall()
             except sqlite3.Error:
                 conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')")
-        # schema-version migration: a DB from before versioning (no key) or an
-        # older version gets its books force-reingested — extraction fixes
-        # would otherwise leave stale text indexed forever, since the
-        # file-based diff sees no change on disk
+        # schema-version handling: this function owns STRUCTURAL migrations
+        # (the ALTER TABLEs above) but NOT version upgrades — those are owned
+        # by app.index_upgrade (shadow re-index), which builds a replacement
+        # index out-of-place and swaps it in at startup. Stamping or
+        # force-reingesting here would mutate the live DB mid-upgrade.
         ver_row = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-        stored_ver = int(ver_row["value"]) if ver_row else 1  # 1 = legacy baseline
-        if stored_ver < SCHEMA_VERSION:
-            if stored_ver < 2:
-                conn.execute("UPDATE books SET mtime=-1 WHERE mtime<>-1")
-            conn.execute(
-                "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
-                (str(SCHEMA_VERSION),))
+        stored_ver = int(ver_row["value"]) if ver_row else None
+        if stored_ver is None:
+            n_books = conn.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+            if n_books == 0:
+                # fresh database (install or staging): stamp the current version
+                conn.execute(
+                    "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
+                    (str(SCHEMA_VERSION),))
+            # else: legacy DB with content — leave it unstamped; the upgrade
+            # orchestrator owns it
 
 
 def normalize_query(q: str) -> str:
     return " ".join(q.lower().split())
+
+
+# Read-only mode: set while a shadow re-index is in flight (building, or
+# finished and awaiting the restart that applies it). The live index is
+# frozen — the HTTP layer refuses writes; the persistence paths below skip.
+_READONLY = False
+_READONLY_LOGGED = False
+
+
+def set_readonly(value: bool) -> None:
+    global _READONLY, _READONLY_LOGGED
+    _READONLY = bool(value)
+    if _READONLY:
+        _READONLY_LOGGED = False
+
+
+def is_readonly() -> bool:
+    return _READONLY
+
+
+def _note_readonly_skip(what: str) -> None:
+    global _READONLY_LOGGED
+    if not _READONLY_LOGGED:
+        _READONLY_LOGGED = True
+        print(f"[book-finder] read-only mode: {what} skipped "
+              "(reindex in progress)", flush=True)
 
 
 def is_cloud_placeholder(path) -> bool:
@@ -472,6 +505,9 @@ def _sanitize_topics(topics: list[str] | None) -> list[str]:
 
 
 def save_plan(entry: dict) -> None:
+    if _READONLY:
+        _note_readonly_skip("plan write")
+        return
     with connect() as conn:
         known_cols = {r["name"] for r in conn.execute("PRAGMA table_info(plans)").fetchall()}
         values = {
@@ -561,6 +597,9 @@ def find_plan(query_norm: str, model: str, chunks_count: int) -> dict | None:
 
 def upsert_search(query: str, k: int, ms: int, chunks_searched: int, out: dict,
                   topics: list[str] | None = None) -> None:
+    if _READONLY:
+        _note_readonly_skip("search history write")
+        return
     import datetime as _dt
 
     topics = _sanitize_topics(topics)

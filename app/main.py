@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import store
 from . import progress
+from . import index_upgrade
 from .config import (
     ALLOW_REMOTE,
     BOOKS_DIR,
@@ -69,6 +70,18 @@ if not ALLOW_REMOTE and HOST not in LOOPBACK_HOSTS:
 
 
 @app.middleware("http")
+async def readonly_guard(request: Request, call_next):
+    # reindex window: the live index is frozen; refuse every write with a
+    # clear reason (reads keep working — that's the point of the shadow index)
+    if store.is_readonly() and request.method != "GET":
+        return JSONResponse(
+            {"detail": "Reindex in progress — read-only mode. Writes resume "
+                       "after the new index is applied (restart the app)."},
+            status_code=409)
+    return await call_next(request)
+
+
+@app.middleware("http")
 async def host_guard(request: Request, call_next):
     """Only answer requests addressed to loopback or (in remote mode) IP-literal
     hosts. This defeats DNS-rebinding: a hostile domain that resolves to our
@@ -109,6 +122,15 @@ def require_token(x_book_finder_token: str | None = Header(None)) -> None:
 
 @app.on_event("startup")
 def startup():
+    # shadow re-index orchestration must run BEFORE init_db touches the db:
+    # recover/apply a finished swap, or start/resume a staging build. The
+    # whole window the live index is frozen read-only.
+    upgrade_state = index_upgrade.prepare_at_startup()
+    store.set_readonly(upgrade_state in (index_upgrade.STATE_BUILDING,
+                                         index_upgrade.STATE_READY))
+    if store.is_readonly():
+        print("[book-finder] reindex in progress — read-only mode "
+              "(serving the previous index)", flush=True)
     # an evicted books.db blocks every query until it downloads from iCloud —
     # say so in the log rather than looking like a hung server
     if store.DB_PATH.exists() and store.is_cloud_placeholder(store.DB_PATH):
@@ -130,12 +152,13 @@ def startup():
 
     threading.Thread(target=warm_model, daemon=True).start()
     store.init_db()
-    try:
-        from .llm import LOG_PATH
+    if not store.is_readonly():
+        try:
+            from .llm import LOG_PATH
 
-        store.backfill_plans_from_jsonl(LOG_PATH)
-    except Exception:
-        pass
+            store.backfill_plans_from_jsonl(LOG_PATH)
+        except Exception:
+            pass
 
     def backfill_book_tags():
         from .text_utils import book_tags
@@ -180,10 +203,12 @@ def startup():
         except Exception:
             pass
 
-    threading.Thread(target=backfill_book_tags, daemon=True).start()
-    threading.Thread(target=backfill_book_meta, daemon=True).start()
-    threading.Thread(target=refresh_vocab_and_topic_backfill, daemon=True).start()
-    threading.Thread(target=backfill_plan_meta, daemon=True).start()
+    if not store.is_readonly():
+        # backfills write to the db — skipped during a reindex window
+        threading.Thread(target=backfill_book_tags, daemon=True).start()
+        threading.Thread(target=backfill_book_meta, daemon=True).start()
+        threading.Thread(target=refresh_vocab_and_topic_backfill, daemon=True).start()
+        threading.Thread(target=backfill_plan_meta, daemon=True).start()
 
     def idle_watcher():
         """When the library has pending books and no run is active, start one;
@@ -195,6 +220,8 @@ def startup():
             if not _config.INGEST_WATCH_SECONDS:
                 return
             try:
+                if store.is_readonly():
+                    continue  # reindex window owns the re-ingest; syncs wait
                 if JOB.is_running() or JOB.status["state"] not in JOB._WATCH_STATE_OK:
                     continue
                 nxt = compute_diff()
@@ -457,6 +484,7 @@ def status():
         "ingestion": JOB.status,
         "llm": {"available": llm["available"], "error": llm["error"],
                 "base_url": _config.LLM_BASE_URL, "model": _config.LLM_MODEL},
+        "index_upgrade": index_upgrade.get_status_public(),
         "repo_url": _config.REPO_URL,
     }
 
