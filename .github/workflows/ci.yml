@@ -114,7 +114,12 @@ jobs:
           $rc2 = $LASTEXITCODE
           if ($rc2 -eq 1 -and ($out2 -match 'already running')) { "PORT CONFLICT DETECTED OK" }
           else { "FAIL port conflict: rc=$rc2"; ($out2 | Out-String); exit 1 }
-          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          # cleanup: kill the whole process tree (the uvicorn grandchild would
+          # otherwise outlive the killed host). Best-effort — the assertions
+          # above are what matter; the explicit exit 0 keeps pwsh's implicit
+          # exit-code semantics (after a 2>&1-merged native call) out of it.
+          try { taskkill /PID $p.Id /T /F *>$null } catch { }
+          exit 0
 
       - name: Pytest suite
         run: python -m pytest tests/ -q
