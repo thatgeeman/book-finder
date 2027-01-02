@@ -1,0 +1,82 @@
+<!-- Source for hero.png. Render at 1600x680 with headless Chrome:
+     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --disable-gpu --hide-scrollbars --force-device-scale-factor=2 --window-size=1600,680 --screenshot=hero.png hero.src.html
+     (Chrome may not exit after writing the screenshot — kill it once hero.png appears.) -->
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:#0f1115; color:#e6e8ee; width:1600px; height:900px; overflow:hidden;
+         font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;
+         padding:48px 64px; }
+  .head { display:flex; align-items:baseline; justify-content:space-between; }
+  h1 { font-size:42px; font-weight:800; letter-spacing:-0.5px; }
+  h1 .b { color:#6ea8fe; }
+  .tag { color:#9aa3b2; font-size:19px; }
+  .tag b { color:#e6e8ee; font-weight:600; }
+  .sub { color:#9aa3b2; font-size:16.5px; margin:10px 0 30px; }
+  .searchrow { display:flex; gap:14px; margin-bottom:14px; }
+  .q { flex:1; background:#171a21; border:1.5px solid #2a2f3a; border-radius:10px;
+       padding:15px 20px; font-size:21px; color:#e6e8ee; }
+  .q .cursor { color:#6ea8fe; }
+  .go { background:#6ea8fe; color:#0d1117; border-radius:10px; padding:15px 34px;
+        font-size:20px; font-weight:700; }
+  .meta { color:#9aa3b2; font-size:15.5px; margin-bottom:24px; }
+  .meta b { color:#e6e8ee; }
+  .card { background:#171a21; border:1px solid #2a2f3a; border-radius:12px;
+          padding:18px 24px; margin-bottom:14px; }
+  .score { float:right; color:#3fb950; font-weight:700; font-size:17px; }
+  .title { font-size:20px; font-weight:700; }
+  .fmt { color:#9aa3b2; font-size:15px; font-weight:400; margin-left:10px; }
+  .where { color:#9aa3b2; font-size:15px; margin-top:5px; }
+  .excerpt { background:#0f1115; border:1px solid #2a2f3a; border-radius:8px;
+             padding:13px 16px; font-size:16.5px; color:#c9cdd6; line-height:1.55;
+             margin-top:12px; }
+  .excerpt b { color:#6ea8fe; }
+  .chips { margin-top:11px; }
+  .chip { display:inline-block; background:rgba(110,168,254,.12); color:#6ea8fe;
+          border:1px solid rgba(110,168,254,.35); border-radius:12px;
+          padding:3px 12px; font-size:13.5px; margin-right:8px; }
+  .collapsed { display:flex; justify-content:space-between; align-items:center;
+               padding:15px 24px; }
+  .collapsed .title { font-weight:600; font-size:18px; }
+  .dim2 { color:#9aa3b2; font-size:15px; }
+  .foot { color:#9aa3b2; font-size:14.5px; margin-top:20px; }
+  .foot .dot { color:#39404d; margin:0 9px; }
+</style>
+</head>
+<body>
+  <div class="head">
+    <h1>book<span class="b">·</span>finder</h1>
+    <div class="tag">semantic <b>chapter-level</b> search over your local book library</div>
+  </div>
+  <div class="sub">local-first · runs entirely on your machine · no cloud · no API keys · hybrid semantic + BM25 retrieval</div>
+
+  <div class="searchrow">
+    <div class="q">which chapter explains attention mechanisms?<span class="cursor">▎</span></div>
+    <div class="go">Search</div>
+  </div>
+  <div class="meta"><b>415,713</b> chunks searched in <b>38 ms</b> · top 3 chapters · ranked by meaning and exact terms (reciprocal rank fusion)</div>
+
+  <div class="card">
+    <span class="score">0.888</span>
+    <div class="title">Attention Is All You Need<span class="fmt">pdf · Vaswani et al.</span></div>
+    <div class="where">Chapter 3 · Architecture · pp. 583–585 · 3 matches</div>
+    <div class="excerpt">“We introduce the Transformer, a network architecture based solely on <b>attention</b> mechanisms, dispensing with recurrence and convolutions entirely…”</div>
+    <div class="chips"><span class="chip">paper</span><span class="chip">2017</span><span class="chip">deep learning</span></div>
+  </div>
+
+  <div class="card collapsed">
+    <div><span class="title">Hands-On Machine Learning with Scikit-Learn, Keras &amp; PyTorch</span><span class="fmt">pdf</span></div>
+    <div class="dim2">4 chapters · best 0.881</div>
+  </div>
+
+  <div class="card collapsed">
+    <div><span class="title">Designing Data-Intensive Applications</span><span class="fmt">epub</span></div>
+    <div class="dim2">2 chapters · best 0.867</div>
+  </div>
+
+  <div class="foot">macOS · Linux · Windows<span class="dot">·</span>SQLite + ONNX embeddings — no torch, no build step<span class="dot">·</span>single-page UI</div>
+</body>
+</html>

@@ -1,5 +1,10 @@
 # book-finder
 
+[![CI](https://github.com/thatgeeman/book-finder/actions/workflows/ci.yml/badge.svg)](https://github.com/thatgeeman/book-finder/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.10%E2%80%933.13-blue)
+![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-555555)
+![License](https://img.shields.io/badge/license-MIT-green)
+
 <p align="center">
   <img src="hero.png" alt="book-finder — semantic search returning ranked chapters with relevance scores, page numbers, and excerpts" width="880">
 </p>
