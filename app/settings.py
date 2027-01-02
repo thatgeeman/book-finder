@@ -4,6 +4,7 @@ hot-apply what can be applied without a restart (llm.*). Everything else is
 reported back as restart-required."""
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 

@@ -26,29 +26,47 @@ ORDERS: dict[str, list[str]] = {
 
 _LOCK = threading.Lock()
 _HISTORY: dict[str, deque] = defaultdict(lambda: deque(maxlen=_MAX_HISTORY))
-_STATE: dict = {"active": False, "query": "", "stage": "", "key": "",
-                "stage_at": 0.0, "started": 0.0, "order": [], "done": []}
+# Per-thread request state: FastAPI runs sync handlers in a thread pool, so
+# concurrent searches sharing one global state clobber each other (a second
+# begin() erases the first trail; its end() deactivates stages still running).
+# The UI polls from a different worker thread than the search itself, so
+# get_status falls back to the most recently started active request.
+_STATES: dict[int, dict] = {}
+
+
+def _blank_state() -> dict:
+    return {"active": False, "query": "", "stage": "", "key": "",
+            "stage_at": 0.0, "started": 0.0, "order": [], "done": []}
 
 
 def begin(query: str, shape: str) -> None:
     """Open a request's progress window (the UI shows it while active)."""
     with _LOCK:
-        _STATE.update(active=True, query=query, stage="", key="",
-                      stage_at=0.0, started=time.time(),
-                      order=list(ORDERS.get(shape, ORDERS["plain"])), done=[])
+        st = _STATES.get(threading.get_ident())
+        if st is None:
+            st = _blank_state()
+            _STATES[threading.get_ident()] = st
+        st.update(active=True, query=query, stage="", key="",
+                  stage_at=0.0, started=time.time(),
+                  order=list(ORDERS.get(shape, ORDERS["plain"])), done=[])
 
 
 def end() -> None:
     with _LOCK:
-        _record_locked()
-        _STATE.update(active=False, stage="", key="")
+        st = _STATES.get(threading.get_ident())
+        if st is None:
+            return  # end() without begin(): nothing of ours to close
+        _record_locked(st)
+        st.update(active=False, stage="", key="")
 
 
 def set_shape(shape: str) -> None:
     """Swap the expected stage order mid-request (e.g. agentic synthesis
     failed and the run degrades to single-pass). Completed stages are kept."""
     with _LOCK:
-        _STATE["order"] = list(ORDERS.get(shape, ORDERS["plain"]))
+        st = _STATES.get(threading.get_ident())
+        if st is not None:
+            st["order"] = list(ORDERS.get(shape, ORDERS["plain"]))
 
 
 @contextmanager
@@ -57,11 +75,12 @@ def stage(label: str, key: str):
     rolling history and the visible trail. No-op outside a begin()/end()
     window so background calls never fake progress."""
     with _LOCK:
-        active = _STATE["active"]
+        st = _STATES.get(threading.get_ident())
+        active = st is not None and st["active"]
         if active:
-            if _STATE["key"]:
-                _record_locked()
-            _STATE.update(stage=label, key=key, stage_at=time.time())
+            if st["key"]:
+                _record_locked(st)
+            st.update(stage=label, key=key, stage_at=time.time())
     if not active:
         yield
         return
@@ -69,19 +88,20 @@ def stage(label: str, key: str):
         yield
     finally:
         with _LOCK:
-            if _STATE["key"] == key:
-                _record_locked()
+            st = _STATES.get(threading.get_ident())
+            if st is not None and st["key"] == key:
+                _record_locked(st)
                 # keep the label visible during the gap until the next stage
                 # starts, so the UI never flickers to a bare "working"
-                _STATE.update(stage=label, key="", stage_at=0.0)
+                st.update(stage=label, key="", stage_at=0.0)
 
 
-def _record_locked() -> None:
-    if _STATE["key"] and _STATE["stage_at"]:
-        dur = time.time() - _STATE["stage_at"]
-        _HISTORY[_STATE["key"]].append(dur)
-        _STATE["done"].append({"label": _STATE["stage"], "key": _STATE["key"],
-                               "dur_s": round(dur, 1)})
+def _record_locked(st: dict) -> None:
+    if st["key"] and st["stage_at"]:
+        dur = time.time() - st["stage_at"]
+        _HISTORY[st["key"]].append(dur)
+        st["done"].append({"label": st["stage"], "key": st["key"],
+                           "dur_s": round(dur, 1)})
 
 
 def _avg(key: str) -> float | None:
@@ -103,26 +123,32 @@ def eta_estimate(order: list[str], done_keys: list[str], stats: dict,
 
 def get_status() -> dict:
     with _LOCK:
-        if not _STATE["active"]:
+        st = _STATES.get(threading.get_ident())
+        if st is None or not st["active"]:
+            # UI polling runs in a different worker thread than the search:
+            # fall back to the most recently started active request
+            candidates = [s for s in _STATES.values() if s["active"]]
+            st = max(candidates, key=lambda s: s["started"]) if candidates else None
+        if st is None:
             return {"active": False, "stage": "", "query": "", "eta_s": None,
                     "done": [], "order": []}
         now = time.time()
-        cur = _STATE["key"] or None
-        if _STATE["key"]:
-            stage_elapsed = round(now - _STATE["stage_at"], 1)
+        cur = st["key"] or None
+        if st["key"]:
+            stage_elapsed = round(now - st["stage_at"], 1)
         else:
-            stage_elapsed = _STATE["done"][-1]["dur_s"] if _STATE["done"] else 0.0
-        stats = {k: _avg(k) for k in _STATE["order"]}
+            stage_elapsed = st["done"][-1]["dur_s"] if st["done"] else 0.0
+        stats = {k: _avg(k) for k in st["order"]}
         return {
             "active": True,
-            "stage": _STATE["stage"] or "working",
-            "query": _STATE["query"],
-            "started_at": _STATE["started"],
-            "elapsed_s": round(now - _STATE["started"], 1),
+            "stage": st["stage"] or "working",
+            "query": st["query"],
+            "started_at": st["started"],
+            "elapsed_s": round(now - st["started"], 1),
             "stage_elapsed_s": stage_elapsed,
-            "eta_s": eta_estimate(_STATE["order"],
-                                  [d["key"] for d in _STATE["done"]],
+            "eta_s": eta_estimate(st["order"],
+                                  [d["key"] for d in st["done"]],
                                   stats, cur, stage_elapsed),
-            "done": list(_STATE["done"]),
-            "order": list(_STATE["order"]),
+            "done": list(st["done"]),
+            "order": list(st["order"]),
         }

@@ -98,7 +98,12 @@ def connect() -> sqlite3.Connection:
     return conn
 
 
+# one-time-per-process gate for the FTS integrity check in init_db
+_FTS_CHECKED = False
+
+
 def init_db():
+    global _FTS_CHECKED
     with connect() as conn:
         conn.executescript(SCHEMA)
         # lightweight migrations for databases created before a column existed
@@ -132,6 +137,17 @@ def init_db():
             conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')")
             conn.execute(
                 "INSERT OR REPLACE INTO meta(key, value) VALUES ('fts_built', '1')")
+        elif not _FTS_CHECKED:
+            # repair path, once per process: a crash during a WAL checkpoint can
+            # corrupt the FTS B-trees. A count comparison cannot detect desync
+            # (COUNT on an external-content table reads the content side), but
+            # 'integrity-check' catches corruption and rebuild repairs it.
+            _FTS_CHECKED = True
+            try:
+                conn.execute(
+                    "INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')").fetchall()
+            except sqlite3.Error:
+                conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')")
 
 
 def normalize_query(q: str) -> str:
@@ -313,6 +329,7 @@ def extend_vec_cache(book_id: int, rel_path: str, book, meta: dict | None,
     Here the committed book replaces its own rows; count stays in sync with
     the database, so searches hit memory mid-run."""
     global _VEC_GEN
+    _CHUNK_COUNT_CACHE["at"] = 0.0  # commits are visible immediately, not via the TTL
     meta = meta or {}
     cids = cids or []
     new_rows = [{
@@ -1182,12 +1199,13 @@ def _load_matrix_from_db() -> tuple[np.ndarray, list[dict]]:
         r.pop("embedding", None)
     if not rows:
         return np.zeros((0, 384), dtype=np.float32), meta_rows
-    mat = np.frombuffer(b"".join(rows_to_bytes(rows)), dtype=np.float32).reshape(len(rows), -1)
-    return mat.copy(), meta_rows
-
-
-def rows_to_bytes(rows):
-    return [r["embedding"] for r in rows]
+    # pre-allocated, filled row-by-row: b"".join over every embedding BLOB peaks
+    # at ~2-3x the working set (rows + joined bytes + matrix) — gigabytes of
+    # transient allocation on a large library.
+    mat = np.empty((len(rows), len(rows[0]["embedding"]) // 4), dtype=np.float32)
+    for i, r in enumerate(rows):
+        mat[i] = np.frombuffer(r["embedding"], dtype=np.float32)
+    return mat, meta_rows
 
 
 _VEC_MEM: dict = {"mat": None, "meta": None, "count": -1}
@@ -1198,6 +1216,22 @@ _VEC_LOCK = threading.Lock()
 # must not be written over it. Count alone can't tell "cache grew since my
 # read" from "index shrank since my read" — generation can't be fooled either.
 _VEC_GEN = 0
+# The cache-hit fast path must not hold _VEC_LOCK across a SQLite round-trip
+# (chunk_count() opens a connection and runs a COUNT — under concurrent load
+# that serializes ingest commits behind every search). Chunk counts move
+# slowly and commits invalidate this cache explicitly, so a sub-second TTL
+# keeps them visible immediately.
+_CHUNK_COUNT_CACHE: dict = {"val": -1, "at": 0.0}
+_CHUNK_COUNT_TTL = 0.3
+
+
+def _cached_chunk_count() -> int:
+    now = time.time()
+    if now - _CHUNK_COUNT_CACHE["at"] < _CHUNK_COUNT_TTL:
+        return _CHUNK_COUNT_CACHE["val"]
+    v = chunk_count()
+    _CHUNK_COUNT_CACHE.update(val=v, at=now)
+    return v
 
 
 def load_vectors() -> tuple[np.ndarray, list[dict]]:
@@ -1213,7 +1247,7 @@ def load_vectors() -> tuple[np.ndarray, list[dict]]:
     3. Full rebuild from SQLite — only when the npz is missing or stale.
     """
     with _VEC_LOCK:
-        if _VEC_MEM["mat"] is not None and _VEC_MEM["count"] == chunk_count():
+        if _VEC_MEM["mat"] is not None and _VEC_MEM["count"] == _cached_chunk_count():
             return _VEC_MEM["mat"], _VEC_MEM["meta"]
         gen_at_entry = _VEC_GEN
     mat, meta_rows = _load_vectors_from_disk_or_db()
@@ -1253,7 +1287,9 @@ def _load_vectors_from_disk_or_db() -> tuple[np.ndarray, list[dict]]:
 def save_vector_cache(mat: np.ndarray, meta_rows: list[dict]):
     try:
         RAG_DIR.mkdir(parents=True, exist_ok=True)
-        tmp = f"{MATRIX_PATH}.tmp{os.getpid()}.npz"
+        # thread id too: FastAPI runs sync handlers in a thread pool, so
+        # concurrent searches share a PID and would interleave writes
+        tmp = f"{MATRIX_PATH}.tmp{os.getpid()}-{threading.get_ident()}.npz"
         np.savez_compressed(
             tmp,
             mat=mat,
@@ -1267,6 +1303,7 @@ def save_vector_cache(mat: np.ndarray, meta_rows: list[dict]):
 
 def rebuild_vector_cache():
     global _VEC_GEN
+    _CHUNK_COUNT_CACHE["at"] = 0.0
     mat, meta = _load_matrix_from_db()
     save_vector_cache(mat, meta)
     # update the in-memory tier in place so the next search is a cache hit

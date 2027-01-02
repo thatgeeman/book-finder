@@ -222,3 +222,8 @@ to **Done** as they land; keep this file current with the code.
       zero-target batches, exact-match boilerplate terms, `list_problematic`
       status filter, separate search/ingest model locks, immutable
       query-embed cache, `save_plan` column-name clarity
+- [x] Deep system-review fixes with a pytest regression suite
+      (`tests/test_deep_review_regressions.py`): settings `os` import,
+      thread-unique npz tmp files, TTL-cached chunk count outside `_VEC_LOCK`,
+      per-thread progress state, single-flight LLM availability probe, FTS
+      integrity-check + auto-rebuild at startup, streamed matrix load

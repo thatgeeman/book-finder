@@ -9,6 +9,7 @@ every call is logged to <rag_dir>/logs/reading_plans.jsonl (never the key).
 from __future__ import annotations
 
 import json
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -28,6 +29,8 @@ FALLBACK_SYSTEM_PROMPT = (
 
 _client = None
 _cache = {"available": False, "error": "", "at": 0.0}
+# guards the in-flight availability probe (see llm_available)
+_probe_lock = threading.Lock()
 
 
 def _get_client():
@@ -69,11 +72,17 @@ def llm_available() -> dict:
     if not config.LLM_API_KEY and not any(h in config.LLM_BASE_URL for h in ("localhost", "127.0.0.1", "::1")):
         _cache.update(available=False, error="no api_key configured", at=time.time())
         return _cache
+    if not _probe_lock.acquire(blocking=False):
+        # a probe is already in flight: hand back the current (possibly stale)
+        # cache instead of piling every request onto a slow or dead endpoint
+        return _cache
     try:
         _get_client().models.list()
         _cache.update(available=True, error="", at=time.time())
     except Exception as exc:
         _cache.update(available=False, error=f"{type(exc).__name__}: {exc}"[:200], at=time.time())
+    finally:
+        _probe_lock.release()
     return _cache
 
 
