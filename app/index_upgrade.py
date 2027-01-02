@@ -177,10 +177,33 @@ def recover_interrupted_swap() -> None:
     live = rag / "books.db"
     if not live.exists():
         prev.rename(live)
+        # The rename broke the WAL sidecar pairing: reattach -wal to the
+        # renamed file so SQLite recovers any commits still in it, then fold
+        # them in. A stale -shm is rebuilt by SQLite and only confuses — drop
+        # it. (Leaving mismatched sidecars next to a WAL-mode main file makes
+        # some SQLite builds fail the next open with a disk I/O error.)
+        wal = rag / "books.db.prev-wal"
+        if wal.exists():
+            wal.rename(rag / "books.db-wal")
+        shm = rag / "books.db.prev-shm"
+        if shm.exists():
+            shm.unlink()
+        try:
+            conn = sqlite3.connect(live)
+            try:
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            pass  # best effort; the DB is usable even if the WAL was junk
         log("recovered interrupted swap: restored books.db from books.db.prev")
     else:
         log("finishing previous swap: moving stale books.db.prev to backup")
         _move_to_backup(prev, "books.db")
+        for suf in ("-wal", "-shm"):
+            side = rag / f"books.db.prev{suf}"
+            if side.exists():
+                side.unlink()  # orphaned sidecars of the already-swapped DB
     npz_prev = rag / "vectors.npz.prev"
     if npz_prev.exists():
         _move_to_backup(npz_prev, "vectors.npz")

@@ -195,8 +195,11 @@ class TestSwap:
         index_upgrade.recover_interrupted_swap()
         assert (live_rag / "books.db").exists()
         assert not (live_rag / "books.db.prev").exists()
-        # case 2: swap completed but the backup step failed last time
-        _make_db(live_rag / "books.db", "new")
+        # case 2: swap completed but the backup step failed last time.
+        # books.db is already in place from case 1's recovery — don't reopen
+        # it (a renamed WAL-mode file with mismatched sidecars is exactly the
+        # state this recovery exists to clean up); just stage a .prev next to
+        # it and verify recovery moves the .prev into the backup dir.
         _make_db(live_rag / "books.db.prev", "live")
         index_upgrade.recover_interrupted_swap()
         assert (live_rag / "books.db").exists()
