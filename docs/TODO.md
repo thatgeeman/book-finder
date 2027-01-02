@@ -7,13 +7,22 @@ to **Done** as they land; keep this file current with the code.
 
 - [ ] Complete first full index of the real library and sanity-check queries
       end-to-end in the UI
-- [ ] Fix multi-column PDF reading order (PyMuPDF `get_text(sort=True)` or
-      block-based column detection) — two-column papers currently interleave text
+- [ ] Fix multi-column PDF reading order — two-column papers interleave text.
+      NOTE: `get_text(sort=True)` was tested (Jan 2027) and does NOT fix it:
+      columns share y-bands, so (y,x) sorting still interleaves line-by-line.
+      Real fix: `get_text("blocks")`, split on the vertical x-gap through the
+      page middle, assemble column-major; keep the default order when no clear
+      column structure exists. Bump `store.SCHEMA_VERSION` so upgraded
+      installs force a re-ingest of the stale text.
 - [ ] Add an `exclude` glob list in `config.yaml` (skip folders/files by pattern,
       e.g. drafts, duplicates, `Fringe Collection/**`)
 
 ## Next
 
+- [ ] Cancel button for long searches/plans: `/api/search/cancel` backed by a
+      per-request `threading.Event` checked at stage boundaries (an in-flight
+      90 s LLM call can't be interrupted without deeper plumbing), plus an
+      `AbortController` on the client fetch so the connection drops too
 - [ ] Open PDFs at the result's exact page (Skim/Adobe via AppleScript, or a
       built-in page-deep-linkable viewer)
 - [ ] Faster ingestion on Apple Silicon: onnxruntime CoreML execution provider
@@ -227,3 +236,11 @@ to **Done** as they land; keep this file current with the code.
       thread-unique npz tmp files, TTL-cached chunk count outside `_VEC_LOCK`,
       per-thread progress state, single-flight LLM availability probe, FTS
       integrity-check + auto-rebuild at startup, streamed matrix load
+- [x] Productization + platform batch with a pytest regression suite
+      (`tests/test_productization_regressions.py`): embedding model cached
+      under RAG_DIR (survives Linux reboots, syncs with the index), Linux
+      "open location" via xdg-open, iCloud placeholder skips (scan, npz tier,
+      startup warning), background model probe + `model_ready` status, books_dir
+      first-run banner, run.sh dep-hash / port-conflict / Python-version
+      checks, schema versioning with forced re-ingest on upgrade, launchd +
+      systemd service installer (`extras/`), README platform notes

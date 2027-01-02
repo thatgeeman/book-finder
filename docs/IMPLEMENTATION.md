@@ -389,7 +389,7 @@ without the LLM. To use Ollama, set `base_url` to
 | `/api/plan_status` | GET | Live search/plan progress: stage, elapsed, ETA, completed-stage trail |
 | `/api/history/remove` | POST | Delete one stored history item by id |
 | `/api/history/enhance` | POST | AI-enhance a stored plain search (reuses stored retrieval; plan lands in AI plans) |
-| `/api/status` | GET | Index stats, pending diff, ingestion state, LLM availability |
+| `/api/status` | GET | Index stats, pending diff, ingestion state, LLM availability, model readiness |
 | `/api/config` | GET, POST | Read effective settings; validate and persist updates to config.yaml |
 | `/api/config/test-llm` | POST | Send a real chat completion with given/saved llm settings; returns status, latency, reply, or error body |
 | `/api/ingest?full=1` | POST | Start incremental (default) or full re-index; 409 if running |

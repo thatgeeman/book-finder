@@ -154,7 +154,7 @@ function rowPending(p, i){
     <span class="state ${p.state}">${p.state}</span>
     ${p.prio_rank != null ? `<span class="meta">#${p.prio_rank+1} in prio queue</span>` : ""}
     ${p.prio_rank == null && p.warm_rank != null ? `<span class="meta">front of standard queue</span>` : ""}
-    <button class="rowbtn" title="Show the file in Finder"
+    <button class="rowbtn" title="Show the file in your file manager"
       data-act="reveal" data-path="${esc(p.rel_path)}">open location</button>
     <button class="rowbtn" title="Copy the file path"
       data-act="copy" data-path="${esc(p.rel_path)}">copy path</button>
@@ -187,7 +187,7 @@ function rowDoc(d){
     <span class="meta">${d.chunks} chunks</span>${chips}${manual}
     <button class="tagbtn" title="add your own tag"
       data-act="addtag" data-path="${esc(d.rel_path)}">＋ tag</button>
-    <button class="rowbtn" title="Show the file in Finder"
+    <button class="rowbtn" title="Show the file in your file manager"
       data-act="reveal" data-path="${esc(d.rel_path)}">open location</button>
     <button class="rowbtn" title="Copy the file path"
       data-act="copy" data-path="${esc(d.rel_path)}">copy path</button>
@@ -223,7 +223,7 @@ async function removeManualTag(ev, relPath, tag, el){
 }
 async function revealFile(rel){
   const r = await post(`/api/reveal?path=${encodeURIComponent(rel)}`);
-  toast(r.ok ? "Revealing in Finder…" : "Could not reveal file");
+  toast(r.ok ? "Revealing in file manager…" : "Could not reveal file");
 }
 let BF_BASE;
 async function copyPath(rel){

@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import sqlite3
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -101,6 +103,11 @@ def connect() -> sqlite3.Connection:
 # one-time-per-process gate for the FTS integrity check in init_db
 _FTS_CHECKED = False
 
+# Bump when the schema changes shape OR when extraction output changes for
+# already-indexed books: init_db force-reingests (mtime=-1) anything indexed
+# under an older version, because the file-based diff can't see the change.
+SCHEMA_VERSION = 2
+
 
 def init_db():
     global _FTS_CHECKED
@@ -148,10 +155,39 @@ def init_db():
                     "INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')").fetchall()
             except sqlite3.Error:
                 conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')")
+        # schema-version migration: a DB from before versioning (no key) or an
+        # older version gets its books force-reingested — extraction fixes
+        # would otherwise leave stale text indexed forever, since the
+        # file-based diff sees no change on disk
+        ver_row = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+        stored_ver = int(ver_row["value"]) if ver_row else 1  # 1 = legacy baseline
+        if stored_ver < SCHEMA_VERSION:
+            if stored_ver < 2:
+                conn.execute("UPDATE books SET mtime=-1 WHERE mtime<>-1")
+            conn.execute(
+                "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
+                (str(SCHEMA_VERSION),))
 
 
 def normalize_query(q: str) -> str:
     return " ".join(q.lower().split())
+
+
+def is_cloud_placeholder(path) -> bool:
+    """True if `path` is a cloud-evicted placeholder (iCloud "Optimise Mac
+    Storage" swaps files for zero-byte stubs; any read then blocks until the
+    file downloads, which looks like a hung server or a stuck ingest worker).
+    Best-effort and macOS-only: anything unexpected returns False, so the
+    callers simply keep their previous behaviour."""
+    if platform.system() != "Darwin":
+        return False
+    try:
+        r = subprocess.run(
+            ["xattr", "-p", "com.apple.icloud.itemIsPlaceholder", str(path)],
+            capture_output=True, timeout=1)
+        return r.returncode == 0
+    except Exception:
+        return False
 
 
 def chunk_count() -> int:
@@ -1266,7 +1302,10 @@ def max_chunk_id() -> int:
 
 
 def _load_vectors_from_disk_or_db() -> tuple[np.ndarray, list[dict]]:
-    if MATRIX_PATH.exists():
+    # an evicted iCloud placeholder exists() but np.load would block until
+    # it downloads — the first search after idle would look frozen; skip the
+    # disk tier and rebuild from the DB instead
+    if MATRIX_PATH.exists() and not is_cloud_placeholder(MATRIX_PATH):
         try:
             data = np.load(MATRIX_PATH, allow_pickle=False)
             mat = data["mat"]

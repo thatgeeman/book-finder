@@ -42,7 +42,12 @@ def get_embedding_model():
         if _model is None:
             from fastembed import TextEmbedding
 
-            _model = TextEmbedding(model_name=EMBEDDING_MODEL)
+            # cache under RAG_DIR, not fastembed's $TMPDIR default: Linux
+            # tmpfs wipes it on every reboot (64 MB re-download, and silent
+            # per-book ingest failures when offline). RAG_DIR is persistent
+            # and already syncs with the index to other machines.
+            _model = TextEmbedding(model_name=EMBEDDING_MODEL,
+                                   cache_dir=str(RAG_DIR / "model_cache"))
         return _model
 
 
@@ -54,7 +59,9 @@ def _get_embed_model(idx: int):
         while len(_embed_models) <= idx:
             from fastembed import TextEmbedding
 
-            _embed_models.append(TextEmbedding(model_name=EMBEDDING_MODEL))
+            _embed_models.append(TextEmbedding(
+                model_name=EMBEDDING_MODEL,
+                cache_dir=str(RAG_DIR / "model_cache")))
         return _embed_models[idx]
 
 
@@ -116,6 +123,11 @@ def scan_files() -> dict[str, tuple[float, int]]:
         except OSError:
             # file vanished between rglob and stat (cloud-synced library) —
             # skip it rather than failing the whole scan
+            continue
+        # cloud-evicted placeholders (iCloud "Optimise Mac Storage") exist()
+        # but block every read until they download — ingesting one would
+        # stall a worker invisibly; a later scan picks the file up
+        if store.is_cloud_placeholder(path):
             continue
         found[str(rel)] = (st.st_mtime, st.st_size)
     return found

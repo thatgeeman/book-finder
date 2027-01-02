@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template: extras/install-service.sh substitutes INSTALL_DIR and copies
+     this to ~/Library/LaunchAgents/ — a per-user agent that starts book-finder
+     at login and restarts it if it crashes (run.sh execs uvicorn, so launchd
+     supervises the real server process). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.book-finder.app</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>INSTALL_DIR/run.sh</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>INSTALL_DIR</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>INSTALL_DIR/logs/server.log</string>
+  <key>StandardErrorPath</key>
+  <string>INSTALL_DIR/logs/server.log</string>
+</dict>
+</plist>

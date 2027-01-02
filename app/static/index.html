@@ -179,6 +179,10 @@
   </div>
   <div class="stats" id="stats"></div>
 
+  <!-- first-run guidance: shown when books_dir doesn't exist (the default
+       ~/books usually doesn't) so an empty search page isn't a dead end -->
+  <div id="bookswarn" style="display:none;margin:12px 0;padding:10px 14px;border:1px solid #b58900;border-radius:8px"></div>
+
   <div id="progress"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
       <div id="progtext" style="flex:1"></div>
       <button id="stopsync" style="display:none;padding:4px 12px;font-size:12px" title="Pause sync between books">stop</button>
@@ -276,7 +280,20 @@ async function refreshStatus(){
       (s.db.skipped ? `<span><b>${s.db.skipped}</b> skipped/err</span>` : "") +
       `<span><b>${s.db.chunks.toLocaleString()}</b> chunks</span>` +
       `<span>model <b>${s.embedding_model.split("/").pop()}</b></span>` +
+      // the model is a one-time ~64 MB download; without this the first
+      // search/sync just looks slow with no explanation
+      (s.model_ready === false ? `<span title="first-time setup: downloading the embedding model (~64 MB)">⏳ model downloading…</span>` : "") +
       (s.db.last_ingested ? `<span>last sync <b>${s.db.last_ingested.replace("T"," ").slice(0,16)}</b> UTC</span>` : "");
+    const bw = $("bookswarn");
+    if (bw) {
+      if (s.books_dir_exists === false) {
+        bw.style.display = "block";
+        bw.innerHTML = `📚 No library found at <b>${esc(s.books_dir)}</b>. ` +
+          `Open <a href="/settings">settings</a>, set <b>books_dir</b> to your book folder, save, then resync.`;
+      } else {
+        bw.style.display = "none";
+      }
+    }
     const p = s.pending.new + s.pending.changed;
     $("pending").textContent = p ? ` (${p} new)` : "";
     $("pending").className = p ? "pill warn" : "";
@@ -399,7 +416,7 @@ function render(data, q){
       <summary>
         <span class="gtitle">${esc(g.book_title)}</span><span class="fmt">${g.format}</span>${bookBadge(g)}
         <span class="gacts">
-          <button class="gbtn" data-act="reveal" data-path="${esc(g.rel_path)}" title="Show the file in Finder">open location</button>
+          <button class="gbtn" data-act="reveal" data-path="${esc(g.rel_path)}" title="Show the file in your file manager">open location</button>
           <button class="gbtn" data-act="copy" data-path="${esc(g.rel_path)}" title="Copy the file path">copy path</button>
           <button class="gbtn" data-act="glib" data-path="${esc(g.rel_path)}" title="Open this book in the library page">show in library</button>
         </span>
@@ -419,7 +436,7 @@ async function copyPath(rel){
 }
 async function revealBook(rel){
   const r = await post(`/api/reveal?path=${encodeURIComponent(rel)}`);
-  toast(r.ok ? "Revealing in Finder…" : "Could not reveal file");
+  toast(r.ok ? "Revealing in file manager…" : "Could not reveal file");
 }
 
 // Delegated click handling: no inline event attributes, so user-controlled
@@ -673,7 +690,7 @@ function rdRender(doc){
     <div class="rdtags">${chips}${manual}
       <button class="rdchip add" data-act="rdadd" title="add your own tag">＋ tag</button></div>
     <div class="rdacts">
-      <button class="rdact" data-act="rdreveal" title="Show the file in Finder">open location</button>
+      <button class="rdact" data-act="rdreveal" title="Show the file in your file manager">open location</button>
       <button class="rdact" data-act="rdcopy" title="Copy the file path">copy path</button>
       <button class="rdact" data-act="rdlib" title="Open this book in the library page">show in library</button>
       ${RD.n && document.getElementById("bfref-" + RD.n)
@@ -735,7 +752,7 @@ document.addEventListener("click", e => {
   const act = el.dataset.act;
   if (act === "rdreveal")
     rdPost(`/api/reveal?path=${encodeURIComponent(RD.path)}`).then(r =>
-      toast(r.ok ? "Revealing in Finder…" : "Could not reveal file"));
+      toast(r.ok ? "Revealing in file manager…" : "Could not reveal file"));
   else if (act === "rdcopy") rdCopy();
   else if (act === "rdjump") rdJump();
   else if (act === "rdretry") rdRetry();
