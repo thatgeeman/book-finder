@@ -56,11 +56,14 @@ def _make_db(path: Path, marker: str) -> int:
         book = BookContent(title="T", authors="A", fmt="pdf", page_count=1,
                            chunks=[Chunk(chapter="C", chapter_idx=0, page_start=1,
                                          page_end=1, text=f"{marker} body text")])
-        # Explicit close: Windows refuses to rename a file with an open
-        # handle (WinError 32), and `with conn:` only ends the transaction.
+        # Explicit commit + close: `with conn:` only scoped the transaction —
+        # it committed on exit; a bare close() would ROLL IT BACK (the book
+        # would vanish). Windows also refuses renames of files with open
+        # handles, so the connection must not linger.
         conn = store.connect()
         try:
             book_id, _ = store.save_book(conn, "book.pdf", 1.0, 10, book, v)
+            conn.commit()
         finally:
             conn.close()
         return book_id
@@ -150,9 +153,15 @@ class TestSwap:
         _make_db(live_db, "live")           # old index (stamped 2... see below)
         monkeypatch.setattr(store, "SCHEMA_VERSION", 3)
         _make_db(upgrade_env["staging"] / "books.db", "new")
-        # stamp the staging db with the CURRENT version (as the worker would)
-        with sqlite3.connect(upgrade_env["staging"] / "books.db") as c:
-            c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '3')")
+        # stamp the staging db with the CURRENT version (as the worker would);
+        # explicit commit+close so no handle lingers into the swap (Windows)
+        meta_conn = sqlite3.connect(upgrade_env["staging"] / "books.db")
+        try:
+            meta_conn.execute(
+                "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', '3')")
+            meta_conn.commit()
+        finally:
+            meta_conn.close()
         _manifest(upgrade_env["staging"], state="ready")
 
         index_upgrade.apply_ready_shadow()
