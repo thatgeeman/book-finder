@@ -349,10 +349,18 @@ async function poll(){
 
 let LASTQ = "", LASTK = 12, LASTTOPICS = [];
 function renderTopics(){
+  // Topic values come from the LLM and must not be interpolated into onclick
+  // strings — use data attributes and a delegated listener instead.
   $("topicsrow").innerHTML = LASTTOPICS.map(t =>
     `<span class="tchip" title="topic tag from stored results">${esc(t)}<span class="x" title="remove tag"
-      onclick="removeSearchTag('${t.replace(/'/g,"\\'")}')">×</span></span>`).join("");
+      data-act="rmtag" data-topic="${esc(t)}">×</span></span>`).join("");
 }
+
+$("topicsrow").addEventListener("click", e => {
+  const x = e.target.closest("[data-act='rmtag']");
+  if (!x) return;
+  removeSearchTag(x.dataset.topic);
+});
 async function removeSearchTag(t){
   const res = await fetch("/api/history/topic/remove", {method: "POST",
     headers: {"Content-Type": "application/json", "X-Book-Finder-Token": TOKEN},
@@ -414,7 +422,7 @@ function render(data, q){
     }).join("");
     return `<details class="group" ${gi === 0 ? "open" : ""}>
       <summary>
-        <span class="gtitle">${esc(g.book_title)}</span><span class="fmt">${g.format}</span>${bookBadge(g)}
+        <span class="gtitle">${esc(g.book_title)}</span><span class="fmt">${esc(g.format)}</span>${bookBadge(g)}
         <span class="gacts">
           <button class="gbtn" data-act="reveal" data-path="${esc(g.rel_path)}" title="Show the file in your file manager">open location</button>
           <button class="gbtn" data-act="copy" data-path="${esc(g.rel_path)}" title="Copy the file path">copy path</button>
@@ -527,7 +535,7 @@ function scopeParams(){
 function bookBadge(g){
   const parts = [];
   if (g.pub_year) parts.push(String(g.pub_year));
-  if (g.doc_type) parts.push(g.doc_type);
+  if (g.doc_type) parts.push(esc(g.doc_type));
   if (g.code_density != null)
     parts.push(g.code_density >= 0.4 ? "code-heavy" :
                (g.code_density <= 0.05 ? "no code" : "some code"));

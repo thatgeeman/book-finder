@@ -447,6 +447,30 @@ def restore_book(conn: sqlite3.Connection, rel_path: str):
 # reading-plan / search history
 # ---------------------------------------------------------------------------
 
+# Characters that can break out of an HTML attribute or JS string context.
+# LLM-sourced topics are rendered into the frontend (history.html, index.html)
+# where they land inside inline onclick attributes; stripping these characters
+# at storage time prevents XSS regardless of how the frontend handles them.
+_TOPIC_DANGEROUS = str.maketrans("", "", '"\'<>\\`')
+
+
+def sanitize_topic(t: str) -> str:
+    """Strip HTML/JS-dangerous characters from a topic string.
+
+    Double-quote, single-quote, angle brackets, backslash, and backtick can
+    all be used to break out of HTML attribute or JS string contexts.  Safe
+    topic phrases (letters, digits, spaces, hyphens, plus signs, punctuation
+    like periods and commas) are unaffected."""
+    return t.translate(_TOPIC_DANGEROUS)
+
+
+def _sanitize_topics(topics: list[str] | None) -> list[str]:
+    """Sanitize a list of topics, dropping any that become empty."""
+    if not topics:
+        return []
+    return [s for t in topics if (s := sanitize_topic(t))]
+
+
 def save_plan(entry: dict) -> None:
     with connect() as conn:
         known_cols = {r["name"] for r in conn.execute("PRAGMA table_info(plans)").fetchall()}
@@ -463,7 +487,7 @@ def save_plan(entry: dict) -> None:
             "error": entry.get("error"),
             "usage": json.dumps(entry.get("usage")) if entry.get("usage") else None,
             "chunks_count": entry.get("chunks_count"),
-            "topics": json.dumps(entry.get("topics") or []),
+            "topics": json.dumps(_sanitize_topics(entry.get("topics"))),
             "plan_meta": (json.dumps(entry["plan_meta"], ensure_ascii=False)
                           if entry.get("plan_meta") else None),
         }
@@ -539,6 +563,7 @@ def upsert_search(query: str, k: int, ms: int, chunks_searched: int, out: dict,
                   topics: list[str] | None = None) -> None:
     import datetime as _dt
 
+    topics = _sanitize_topics(topics)
     with connect() as conn:
         conn.execute(
             """INSERT INTO searches(ts, query, query_norm, k, ms, chunks_searched, results, topics)
@@ -735,7 +760,10 @@ def backfill_plans_from_jsonl(jsonl_path) -> int:
             meta = (json.dumps(e["plan_meta"], ensure_ascii=False)
                     if e.get("plan_meta") else None)
             chunks = e.get("chunks_count")
-            topics = json.dumps(e.get("topics") or []) if e.get("topics") else None
+            # the log file is written before/independently of the store-level
+            # sanitization, so imported topics get the same treatment
+            topics = (json.dumps(_sanitize_topics(e.get("topics")))
+                      if e.get("topics") else None)
             if key in known:
                 if meta:
                     repairs.append((meta, chunks, topics, known[key]))
