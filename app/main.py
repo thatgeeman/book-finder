@@ -731,6 +731,10 @@ def reveal(path: str = Query(...)):
         subprocess.Popen(["open", "-R", str(full)])
     elif system == "Linux" and shutil.which("xdg-open"):
         subprocess.Popen(["xdg-open", str(full.parent)])
+    elif system == "Windows":
+        # explorer's "/select," (trailing comma is required) highlights the
+        # file — the Windows analogue of open -R, now that run.ps1 exists
+        subprocess.Popen(["explorer", "/select,", str(full)])
     return {"revealed": str(full)}
 
 

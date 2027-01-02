@@ -174,6 +174,45 @@ def test_plat1_reveal_still_uses_finder_on_macos(tmp_path, monkeypatch):
     assert calls == [["open", "-R", str(book.resolve())]]
 
 
+def test_plat1_reveal_uses_explorer_select_on_windows(tmp_path, monkeypatch):
+    """Native Windows is a claimed platform (run.ps1), so "open location"
+    has to work there too: explorer's "/select," idiom highlights the file —
+    the Windows analogue of `open -R`."""
+    from app import main
+
+    books = tmp_path / "books"
+    books.mkdir()
+    book = books / "book.pdf"
+    book.write_bytes(b"%PDF-1.4 fake")
+    monkeypatch.setattr(main, "BOOKS_DIR", books)
+    monkeypatch.setattr("platform.system", lambda: "Windows")
+
+    calls = []
+    monkeypatch.setattr(main.subprocess, "Popen", lambda argv, **kw: calls.append(argv))
+
+    main.reveal(path="book.pdf")
+    assert calls == [["explorer", "/select,", str(book.resolve())]], \
+        f"Windows reveal not implemented: {calls}"
+
+
+def test_run_ps1_parses():
+    """run.ps1 is Windows glue that cannot be executed on macOS/Linux; where
+    PowerShell is installed, at least parse it so syntax errors can't slip in.
+    (Functional Windows testing needs a Windows machine.)"""
+    pwsh = shutil.which("pwsh")
+    if not pwsh:
+        pytest.skip("pwsh not installed — run.ps1 lint skipped")
+    script = REPO_ROOT / "run.ps1"
+    check = (
+        "$t = [System.Management.Automation.Language.Parser]::ParseFile("
+        f"'{script}', [ref]$null, [ref]$errs); "
+        "if ($errs) { $errs | ForEach-Object { $_.Message }; exit 1 }"
+    )
+    r = subprocess.run([pwsh, "-NoProfile", "-Command", check],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, f"run.ps1 parse errors:\n{r.stdout}\n{r.stderr}"
+
+
 # ---------------------------------------------------------------------------
 # plat-4 — iCloud "Optimise Mac Storage" placeholders block reads silently
 # ---------------------------------------------------------------------------
