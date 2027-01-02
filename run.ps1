@@ -61,7 +61,7 @@ function Get-FileMd5 {
 
 function Test-PortListening {
     param([int]$Port)
-    # System.Net.Sockets (System.dll) loads in every PowerShell context —
+    # System.Net.Sockets (System.dll) loads in every PowerShell context -
     # unlike the Utility-module cmdlets and System.Net.Http (separate
     # assembly, not auto-loaded in Windows PowerShell 5.1; CI found this)
     $client = New-Object System.Net.Sockets.TcpClient
