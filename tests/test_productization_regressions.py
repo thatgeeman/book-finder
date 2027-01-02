@@ -204,12 +204,16 @@ def test_main_debug_hook_survives_windows(monkeypatch):
 
     assert hasattr(main, "_install_debug_hook"), \
         "faulthandler registration must be a guardable function"
-    # simulate Windows: no SIGUSR1 in the signal module
+    # simulate Windows: no SIGUSR1 in the signal module. Capture the real
+    # value first — hardcoding it is wrong (10 is SIGUSR1 on Linux but
+    # SIGBUS on macOS, which faulthandler refuses to register).
+    real_usr1 = getattr(main._signal, "SIGUSR1", None)
     monkeypatch.delattr(main._signal, "SIGUSR1", raising=False)
     main._install_debug_hook()  # must not raise
-    # POSIX path still works when SIGUSR1 exists
-    monkeypatch.setattr(main._signal, "SIGUSR1", 10, raising=False)
-    main._install_debug_hook()  # must not raise
+    if real_usr1 is not None:
+        # POSIX path still works when SIGUSR1 exists
+        monkeypatch.setattr(main._signal, "SIGUSR1", real_usr1, raising=False)
+        main._install_debug_hook()  # must not raise
 
 
 def test_run_ps1_parses():
