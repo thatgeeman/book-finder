@@ -477,7 +477,7 @@ async function doSearch(){
   try{
     const url = `/api/search?${all.toString()}&k=12` +
       ($("llm").checked ? "&llm=1" : "") + (window.__refresh ? "&refresh=1" : "");
-    const data = await (await fetch(url)).json();
+    const data = await (await fetch(url, {headers: {"X-Book-Finder-Token": TOKEN}})).json();
     window.__refresh = false;
     $("meta").textContent = `${data.chunks_searched.toLocaleString()} chunks searched in ${data.ms} ms` +
       (data.cached ? " (stored result)" : "") +
@@ -546,13 +546,26 @@ $("scopeToggle").onclick = e => {
   const sc = $("scope");
   sc.style.display = sc.style.display === "none" ? "flex" : "none";
 };
-$("pdfbtn").onclick = () => {
+$("pdfbtn").onclick = async () => {
   const q = $("q").value.trim();
   if (!q){ toast("enter a query first"); return; }
   const p = scopeParams();
   p.set("q", q);
   if ($("llm").checked) p.set("llm", "1");
-  location.href = "/api/report/pdf?" + p.toString();
+  // fetch with the session token (direct navigation cannot send headers;
+  // a CSRF request from another page cannot read this token from the DOM)
+  try {
+    const resp = await fetch("/api/report/pdf?" + p.toString(),
+                             {headers: {"X-Book-Finder-Token": TOKEN}});
+    if (!resp.ok){ toast("PDF export failed (" + resp.status + ")"); return; }
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = "book-finder-report.pdf";
+    document.body.appendChild(a); a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  } catch(e){ toast("PDF export failed: " + e); }
 };
 $("sclear").onclick = () => {
   ["yf", "yt", "fthemes"].forEach(id => { $(id).value = ""; });

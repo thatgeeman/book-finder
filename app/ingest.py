@@ -129,6 +129,17 @@ def scan_files() -> dict[str, tuple[float, int]]:
         # stall a worker invisibly; a later scan picks the file up
         if store.is_cloud_placeholder(path):
             continue
+        # Resolved-path confinement consistent with reveal/relink: a symlinked
+        # book would index files outside the library (or inside the hidden index
+        # dir), which is never intended.
+        try:
+            resolved = path.resolve()
+        except OSError:
+            continue
+        if BOOKS_DIR not in resolved.parents:
+            continue  # symlink pointing outside the library: never index it
+        if RAG_DIR in resolved.parents:
+            continue  # symlink pointing into the index dir
         found[str(rel)] = (st.st_mtime, st.st_size)
     return found
 
