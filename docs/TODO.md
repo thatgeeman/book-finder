@@ -244,3 +244,6 @@ to **Done** as they land; keep this file current with the code.
       first-run banner, run.sh dep-hash / port-conflict / Python-version
       checks, schema versioning with forced re-ingest on upgrade, launchd +
       systemd service installer (`extras/`), README platform notes
+- [x] Native Windows launcher (`run.ps1`: venv, dep-hash, Python/port checks
+      mirroring run.sh) + Explorer "open location" (`explorer /select,`);
+      README platform notes updated

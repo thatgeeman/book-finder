@@ -27,17 +27,21 @@ Ask *"which chapter of which book covers breadth-first search?"* and get back th
 - x86_64 is the well-trodden path; ARM Linux (Raspberry Pi, Graviton) is
   untested — dependency wheels exist for aarch64, but a missing wheel means a
   30–60 minute source build that needs a C++ toolchain
-- **Windows (WSL2):** run `./run.sh` from a WSL2 shell and set `books_dir` to
-  a WSL path (e.g. `/mnt/c/Users/you/books`) — the index stores forward-slash
+- **Windows:** native support — run `.\run.ps1` (PowerShell 5.1+ or 7; from a
+  ZIP download use `powershell -ExecutionPolicy Bypass -File .\run.ps1`).
+  WSL2 also works: run `./run.sh` from a WSL shell and set `books_dir` to a
+  WSL path (e.g. `/mnt/c/Users/you/books`) — the index stores forward-slash
   relative paths, so mixing Windows and WSL path forms makes books look
-  missing. The UI at http://127.0.0.1:8181 is reachable from the Windows host;
-  "open location" is not supported in headless WSL.
+  missing. "Open location" highlights the file in Explorer on Windows and in
+  the file manager on Linux; in headless WSL it does nothing.
 
 ## Quick start
 
 ```bash
 ./run.sh
 ```
+
+On Windows, run `.\run.ps1` instead (same first-run behaviour).
 
 On first run this creates a virtualenv, installs dependencies, and creates
 `config.yaml` from the example. Set `books_dir` in `config.yaml` to your
@@ -65,6 +69,9 @@ crashes:
   `<install dir>/logs/server.log`.
 - **Linux:** installs a systemd user unit; logs via
   `journalctl --user -u book-finder`.
+- **Windows:** no installer script — schedule `run.ps1` at logon (crash
+  restart needs extra tooling):
+  `schtasks /create /tn book-finder /sc onlogon /tr "powershell -ExecutionPolicy Bypass -File C:\path\to\book-finder\run.ps1"`
 
 Run `./run.sh` manually once first so the venv and `config.yaml` exist. The
 installer prints the exact stop/uninstall commands it used.
